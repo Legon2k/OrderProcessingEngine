@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OrderProcessingEngine.Api/OrderProcessingEngine.Api.csproj" />
+    <Project Path="src/OrderProcessingEngine.Application/OrderProcessingEngine.Application.csproj" />
+    <Project Path="src/OrderProcessingEngine.Domain/OrderProcessingEngine.Domain.csproj" />
+    <Project Path="src/OrderProcessingEngine.Infrastructure/OrderProcessingEngine.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OrderProcessingEngine.Application.UnitTests/OrderProcessingEngine.Application.UnitTests.csproj" />
+    <Project Path="tests/OrderProcessingEngine.ArchitectureTests/OrderProcessingEngine.ArchitectureTests.csproj" />
+    <Project Path="tests/OrderProcessingEngine.Domain.UnitTests/OrderProcessingEngine.Domain.UnitTests.csproj" />
+    <Project Path="tests/OrderProcessingEngine.IntegrationTests/OrderProcessingEngine.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

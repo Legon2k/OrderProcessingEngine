@@ -1,0 +1,30 @@
+## Build and output results
+bin/
+obj/
+out/
+publish/
+
+## Visual Studio & Rider caches
+.vs/
+.idea/
+*.user
+*.userosscache
+*.suo
+*.userprefs
+*.DotSettings.user
+
+## Test results & code coverage
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.opencover.xml
+
+## OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+## Rider specific
+.idea/
+cmake-build-*/

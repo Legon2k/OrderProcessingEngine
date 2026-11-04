@@ -1,0 +1,13 @@
+# Auto-detect text files and normalize line endings to LF on commit
+* text=auto eol=lf
+
+# Explicit binary files
+*.png binary
+*.jpg binary
+*.ico binary
+*.dll binary
+*.exe binary
+
+# Scripts must always have LF line endings
+*.sh text eol=lf
+Dockerfile text eol=lf
