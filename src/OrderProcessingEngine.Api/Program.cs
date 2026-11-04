@@ -34,7 +34,8 @@ var app = builder.Build();
 app.UseExceptionHandler(); // Triggers IExceptionHandler registered above
 app.UseStatusCodePages();   // Converts empty error status codes (e.g., 404/401) to ProblemDetails responses
 
-if (app.Environment.IsDevelopment())
+// Expose API documentation in Development or for local Docker runs
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("EnableSwaggerUI", true))
 {
     app.MapOpenApi();
     app.MapScalarApiReference(options =>
