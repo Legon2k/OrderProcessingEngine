@@ -3,9 +3,10 @@ using OrderProcessingEngine.Api.Common.Filters;
 
 namespace OrderProcessingEngine.Api.Controllers;
 
-[ApiController] // Automatically enables model validation and HTTP 400 responses on binding failure
-[Route("api/v1/mvc-orders")] // Base route for this controller
-[ServiceFilter(typeof(TrackPerformanceFilter))] // Attaches our custom MVC Action Filter
+[ApiController]
+[Route("api/v1/mvc-orders")]
+[Tags("Orders v1 (MVC Controllers)")] // Explicit group title for Scalar/OpenAPI
+[ServiceFilter(typeof(TrackPerformanceFilter))]
 public sealed class OrdersController(ILogger<OrdersController> logger) : ControllerBase
 {
     // GET: api/v1/mvc-orders/{id}

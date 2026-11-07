@@ -27,16 +27,19 @@ public sealed class CreateOrderEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/orders", async (CreateOrderRequest request, CancellationToken ct) =>
+        // Define a scoped route group for Orders v2
+        var ordersGroup = app.MapGroup("/api/v2/orders")
+            .WithTags("Orders v2 (Minimal API)"); // Groups this endpoint in Scalar sidebar
+
+        ordersGroup.MapPost("/", async (CreateOrderRequest request, CancellationToken ct) =>
             {
-                // Simulate creation logic (Application Layer handler dispatch)
                 var createdOrderId = Guid.NewGuid();
                 var response = new CreateOrderResponse(createdOrderId, "PendingPayment");
 
-                return TypedResults.Created($"/api/v1/orders/{createdOrderId}", response);
+                return TypedResults.Created($"/api/v2/orders/{createdOrderId}", response);
             })
-            .WithName("CreateOrder")
-            .WithSummary("Creates a new e-commerce order")
+            .WithName("CreateOrderV2")
+            .WithSummary("Creates a new order using modern Minimal APIs pipeline")
             .WithRequestValidation<CreateOrderRequest>()
             .Produces<CreateOrderResponse>(StatusCodes.Status201Created);
     }
