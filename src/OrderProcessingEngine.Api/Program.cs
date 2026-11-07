@@ -1,4 +1,5 @@
 using FluentValidation;
+using Microsoft.OpenApi;
 using OrderProcessingEngine.Api.Common.Filters;
 using OrderProcessingEngine.Api.Endpoints;
 using OrderProcessingEngine.Api.Middleware;
@@ -33,6 +34,21 @@ builder.Services.AddEndpoints(apiAssembly);
 
 // Add classic MVC Controllers support
 builder.Services.AddControllers();
+
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, context, cancellationToken) =>
+    {
+        // Explicitly create a HashSet instance for ISet<OpenApiTag>
+        document.Tags = new HashSet<OpenApiTag>
+        {
+            new() { Name = "Orders v1 (MVC Controllers)", Description = "Legacy controller endpoints" },
+            new() { Name = "Orders v2 (Minimal API)", Description = "Modern high-performance endpoints" }
+        };
+
+        return Task.CompletedTask;
+    });
+});
 
 var app = builder.Build();
 
