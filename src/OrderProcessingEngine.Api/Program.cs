@@ -1,9 +1,12 @@
 using FluentValidation;
+using OrderProcessingEngine.Api.Common.Filters;
 using OrderProcessingEngine.Api.Endpoints;
 using OrderProcessingEngine.Api.Middleware;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddScoped<TrackPerformanceFilter>();
 
 // --- Core Services & ProblemDetails Configuration ---
 builder.Services.AddProblemDetails(options =>
@@ -28,6 +31,9 @@ builder.Services.AddEndpoints(apiAssembly);
 // builder.Services.AddApplication();
 // builder.Services.AddInfrastructure(builder.Configuration);
 
+// Add classic MVC Controllers support
+builder.Services.AddControllers();
+
 var app = builder.Build();
 
 // --- Middleware Pipeline ---
@@ -44,6 +50,9 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("EnableS
         options.WithTheme(ScalarTheme.Moon);
     });
 }
+
+// Map classic Controller routes
+app.MapControllers();
 
 // --- Map Minimal API Endpoints ---
 app.MapEndpoints();
