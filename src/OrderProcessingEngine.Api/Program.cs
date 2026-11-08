@@ -50,6 +50,8 @@ builder.Services.AddOpenApi(options =>
     });
 });
 
+builder.Services.AddHealthChecks();
+
 var app = builder.Build();
 
 // --- Middleware Pipeline ---
@@ -72,6 +74,8 @@ app.MapControllers();
 
 // --- Map Minimal API Endpoints ---
 app.MapEndpoints();
+
+app.MapHealthChecks("/healthz");
 
 app.Run();
 

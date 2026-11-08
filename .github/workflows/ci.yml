@@ -1,0 +1,29 @@
+name: CI Pipeline
+
+on:
+    push:
+        branches: [ "main" ]
+    pull_request:
+        branches: [ "main" ]
+
+jobs:
+    build-and-test:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+
+            - name: Setup .NET SDK
+              uses: actions/setup-dotnet@v4
+              with:
+                  dotnet-version: '10.0.x' # Adjust to match your installed SDK version
+
+            - name: Restore dependencies
+              run: dotnet restore OrderProcessingEngine.slnx
+
+            - name: Build solution
+              run: dotnet build OrderProcessingEngine.slnx --no-restore -c Release
+
+            - name: Run Architecture & Integration Tests
+              run: dotnet test OrderProcessingEngine.slnx --no-build -c Release --verbosity normal
