@@ -11,7 +11,7 @@
       <!-- Suppress strict logging performance checks:
          CA1848: LoggerMessage delegate requirement
          CA1873: Potential evaluation of arguments when logging is disabled -->
-      <NoWarn>$(NoWarn);CA1848;CA1873</NoWarn>
+      <NoWarn>$(NoWarn);CA1848;CA1873;CA1707</NoWarn>
   </PropertyGroup>
 
   <!-- Disable treat warnings as errors for test assemblies -->
