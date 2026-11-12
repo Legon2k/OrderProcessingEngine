@@ -1,0 +1,32 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using OrderProcessingEngine.Infrastructure.Persistence;
+using OrderProcessingEngine.Infrastructure.Persistence.Interceptors;
+
+namespace OrderProcessingEngine.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("Database")
+                               ?? throw new InvalidOperationException("Connection string 'Database' was not found.");
+
+        services.AddSingleton<ConvertDomainEventsToOutboxMessagesInterceptor>();
+        services.AddSingleton<UpdateAuditableEntitiesInterceptor>();
+
+        services.AddDbContext<ApplicationDbContext>((sp, options) =>
+        {
+            var outboxInterceptor = sp.GetRequiredService<ConvertDomainEventsToOutboxMessagesInterceptor>();
+            var auditInterceptor = sp.GetRequiredService<UpdateAuditableEntitiesInterceptor>();
+
+            options.UseNpgsql(connectionString)
+                .AddInterceptors(auditInterceptor, outboxInterceptor);
+        });
+
+        return services;
+    }
+}

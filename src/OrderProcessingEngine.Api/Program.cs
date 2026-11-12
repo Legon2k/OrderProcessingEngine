@@ -1,9 +1,10 @@
 using FluentValidation;
 using Microsoft.OpenApi;
+using Scalar.AspNetCore;
 using OrderProcessingEngine.Api.Common.Filters;
 using OrderProcessingEngine.Api.Endpoints;
 using OrderProcessingEngine.Api.Middleware;
-using Scalar.AspNetCore;
+using OrderProcessingEngine.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -30,7 +31,7 @@ builder.Services.AddEndpoints(apiAssembly);
 
 // TODO: Register Application & Infrastructure layer modules here later
 // builder.Services.AddApplication();
-// builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddInfrastructure(builder.Configuration);
 
 // Add classic MVC Controllers support
 builder.Services.AddControllers();
