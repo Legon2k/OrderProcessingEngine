@@ -1,6 +1,6 @@
 namespace OrderProcessingEngine.Domain.Exceptions;
 
-public class DomainRuleViolationException : Exception
+public class DomainRuleViolationException : DomainException
 {
     public DomainRuleViolationException(string message) : base(message) { }
 }
