@@ -4,12 +4,20 @@ using Scalar.AspNetCore;
 using OrderProcessingEngine.Api.Common.Filters;
 using OrderProcessingEngine.Api.Endpoints;
 using OrderProcessingEngine.Api.Middleware;
+using OrderProcessingEngine.Domain.Common.Json;
+using OrderProcessingEngine.Domain.Orders.ValueObjects;
 using OrderProcessingEngine.Infrastructure;
 using OrderProcessingEngine.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddScoped<TrackPerformanceFilter>();
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new StronglyTypedIdJsonConverter<OrderId>());
+    options.SerializerOptions.Converters.Add(new StronglyTypedIdJsonConverter<CustomerId>());
+});
 
 // --- Core Services & ProblemDetails Configuration ---
 builder.Services.AddProblemDetails(options =>
