@@ -38,6 +38,7 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
 
         // Индекс для ускорения выборки необработанных сообщений фоновым воркером
         builder.HasIndex(m => m.ProcessedOnUtc)
+            .HasFilter("processed_on_utc IS NULL")
             .HasDatabaseName("ix_outbox_messages_processed_on_utc");
     }
 }

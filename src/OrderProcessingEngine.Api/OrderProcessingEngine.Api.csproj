@@ -10,6 +10,7 @@
     <PackageReference Include="Scalar.AspNetCore" />
 	<PackageReference Include="Microsoft.OpenApi" />
 	<PackageReference Include="System.Security.Cryptography.Pkcs" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
   </ItemGroup>
 
   <ItemGroup>

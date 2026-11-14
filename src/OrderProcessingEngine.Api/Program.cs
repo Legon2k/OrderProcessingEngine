@@ -5,6 +5,7 @@ using OrderProcessingEngine.Api.Common.Filters;
 using OrderProcessingEngine.Api.Endpoints;
 using OrderProcessingEngine.Api.Middleware;
 using OrderProcessingEngine.Infrastructure;
+using OrderProcessingEngine.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -52,6 +53,9 @@ builder.Services.AddOpenApi(options =>
 });
 
 builder.Services.AddHealthChecks();
+
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<ApplicationDbContext>("database");
 
 var app = builder.Build();
 

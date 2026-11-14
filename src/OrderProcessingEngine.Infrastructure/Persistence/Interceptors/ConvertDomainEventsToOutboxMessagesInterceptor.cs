@@ -47,7 +47,7 @@ public sealed class ConvertDomainEventsToOutboxMessagesInterceptor : SaveChanges
         {
             Id = domainEvent.EventId,
             OccurredOnUtc = domainEvent.OccurredOnUtc,
-            Type = domainEvent.GetType().Name,
+            Type = domainEvent.GetType().FullName ?? domainEvent.GetType().Name,
             Content = JsonSerializer.Serialize(domainEvent, domainEvent.GetType(), JsonOptions)
         }).ToList();
 
