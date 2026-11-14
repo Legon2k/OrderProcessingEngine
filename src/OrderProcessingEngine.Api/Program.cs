@@ -70,6 +70,12 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("EnableS
     });
 }
 
+// Will keep db connection in secrets
+if (builder.Environment.IsEnvironment("QA"))
+{
+    builder.Configuration.AddUserSecrets<Program>(optional: true);
+}
+
 // Map classic Controller routes
 app.MapControllers();
 
