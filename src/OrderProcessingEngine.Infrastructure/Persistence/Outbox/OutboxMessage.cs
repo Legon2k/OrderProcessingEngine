@@ -8,4 +8,5 @@ public sealed class OutboxMessage
     public string Content { get; init; } = string.Empty;
     public DateTime? ProcessedOnUtc { get; set; }
     public string? Error { get; set; }
+    public string? TraceId { get; init; }
 }

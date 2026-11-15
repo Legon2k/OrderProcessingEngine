@@ -48,7 +48,8 @@ public sealed class ConvertDomainEventsToOutboxMessagesInterceptor : SaveChanges
             Id = domainEvent.EventId,
             OccurredOnUtc = domainEvent.OccurredOnUtc,
             Type = domainEvent.GetType().FullName ?? domainEvent.GetType().Name,
-            Content = JsonSerializer.Serialize(domainEvent, domainEvent.GetType(), JsonOptions)
+            Content = JsonSerializer.Serialize(domainEvent, domainEvent.GetType(), JsonOptions),
+            TraceId = System.Diagnostics.Activity.Current?.TraceId.ToString() // <- Сквозной TraceId
         }).ToList();
 
         // 4. Добавляем в DbSet текущего контекста (сохранится в рамках одной транзакции)
