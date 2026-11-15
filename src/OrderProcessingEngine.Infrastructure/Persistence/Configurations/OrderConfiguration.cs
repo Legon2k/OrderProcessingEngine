@@ -15,6 +15,10 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
 
         builder.HasKey(o => o.Id);
 
+        builder.Property<uint>("xmin")
+            .HasColumnName("xmin")
+            .IsRowVersion();
+
         // Strongly-Typed ID -> Guid
         builder.Property(o => o.Id)
             .HasColumnName("id")
