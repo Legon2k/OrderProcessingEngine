@@ -4,6 +4,7 @@ using Scalar.AspNetCore;
 using OrderProcessingEngine.Api.Common.Filters;
 using OrderProcessingEngine.Api.Endpoints;
 using OrderProcessingEngine.Api.Middleware;
+using OrderProcessingEngine.Application;
 using OrderProcessingEngine.Domain.Common.Json;
 using OrderProcessingEngine.Domain.Orders.ValueObjects;
 using OrderProcessingEngine.Infrastructure;
@@ -38,8 +39,7 @@ var apiAssembly = typeof(Program).Assembly;
 builder.Services.AddValidatorsFromAssembly(apiAssembly);
 builder.Services.AddEndpoints(apiAssembly);
 
-// TODO: Register Application & Infrastructure layer modules here later
-// builder.Services.AddApplication();
+builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 // Add classic MVC Controllers support

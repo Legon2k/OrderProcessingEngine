@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using OrderProcessingEngine.Infrastructure.Persistence;
 using OrderProcessingEngine.Infrastructure.Persistence.Interceptors;
+using OrderProcessingEngine.Application.Common.Interfaces;
 
 namespace OrderProcessingEngine.Infrastructure;
 
@@ -32,6 +33,8 @@ public static class DependencyInjection
                 })
                 .AddInterceptors(auditInterceptor, outboxInterceptor);
         });
+
+        services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationDbContext>());
 
         return services;
     }

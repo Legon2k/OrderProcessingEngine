@@ -1,10 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using OrderProcessingEngine.Domain.Orders;
 using OrderProcessingEngine.Infrastructure.Persistence.Outbox;
+using OrderProcessingEngine.Application.Common.Interfaces;
 
 namespace OrderProcessingEngine.Infrastructure.Persistence;
 
-public sealed class ApplicationDbContext : DbContext
+public sealed class ApplicationDbContext : DbContext, IApplicationDbContext
 {
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
         : base(options) { }

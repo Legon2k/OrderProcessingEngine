@@ -1,0 +1,57 @@
+using OrderProcessingEngine.Application.Common.Interfaces;
+using OrderProcessingEngine.Application.Common.Messaging;
+using OrderProcessingEngine.Application.Common.Results;
+using OrderProcessingEngine.Domain.Common.ValueObjects;
+using OrderProcessingEngine.Domain.Exceptions;
+using OrderProcessingEngine.Domain.Orders;
+using OrderProcessingEngine.Domain.Orders.ValueObjects;
+
+namespace OrderProcessingEngine.Application.Orders.Commands.CreateOrder;
+
+public sealed class CreateOrderCommandHandler : ICommandHandler<CreateOrderCommand, OrderId>
+{
+    private readonly IApplicationDbContext _context;
+
+    public CreateOrderCommandHandler(IApplicationDbContext context)
+    {
+        _context = context;
+    }
+
+    public async Task<Result<OrderId>> Handle(
+        CreateOrderCommand request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var currency = Currency.FromCode(request.Currency);
+            var address = new Address(
+                request.Street,
+                request.City,
+                request.PostalCode,
+                request.Country);
+
+            // 1. Создаем Aggregate Root (генерирует OrderCreatedDomainEvent)
+            var order = Order.Create(
+                new CustomerId(request.CustomerId),
+                address,
+                currency);
+
+            // 2. Добавляем позиции (генерирует OrderItemAddedDomainEvent)
+            foreach (var item in request.Items)
+            {
+                var price = new Money(item.UnitPrice, currency);
+                order.AddItem(new ProductId(item.ProductId), price, item.Quantity);
+            }
+
+            // 3. Сохраняем (Outbox-интерцептор автоматически перехватит события и сохранит в outbox_messages)
+            _context.Orders.Add(order);
+            await _context.SaveChangesAsync(cancellationToken);
+
+            return Result.Success(order.Id);
+        }
+        catch (DomainRuleViolationException ex)
+        {
+            return Result.Failure<OrderId>(Error.Validation("Order.DomainRuleViolation", ex.Message));
+        }
+    }
+}
