@@ -93,6 +93,12 @@ namespace OrderProcessingEngine.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at_utc");
 
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.ComplexProperty(typeof(Dictionary<string, object>), "ShippingAddress", "OrderProcessingEngine.Domain.Orders.Order.ShippingAddress#Address", b1 =>
                         {
                             b1.IsRequired();
@@ -151,6 +157,9 @@ namespace OrderProcessingEngine.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("processed_on_utc");
 
+                    b.Property<string>("TraceId")
+                        .HasColumnType("text");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -160,7 +169,8 @@ namespace OrderProcessingEngine.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ProcessedOnUtc")
-                        .HasDatabaseName("ix_outbox_messages_processed_on_utc");
+                        .HasDatabaseName("ix_outbox_messages_processed_on_utc")
+                        .HasFilter("processed_on_utc IS NULL");
 
                     b.ToTable("outbox_messages", (string)null);
                 });

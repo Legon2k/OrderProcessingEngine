@@ -49,9 +49,9 @@ public sealed class CreateOrderCommandHandler : ICommandHandler<CreateOrderComma
 
             return Result.Success(order.Id);
         }
-        catch (DomainRuleViolationException ex)
+        catch (Exception ex) when (ex is DomainRuleViolationException or ArgumentException)
         {
-            return Result.Failure<OrderId>(Error.Validation("Order.DomainRuleViolation", ex.Message));
+            return Result.Failure<OrderId>(Error.Validation("Order.Validation", ex.Message));
         }
     }
 }

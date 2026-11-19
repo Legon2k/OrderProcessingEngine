@@ -16,11 +16,16 @@ public sealed class OrdersEndpointTests(WebApplicationFactory<Program> factory)
     [Fact]
     public async Task CreateOrderV2_WithInvalidPayload_ShouldReturn400ValidationProblemDetails()
     {
-        // Arrange: invalid payload (empty customer, negative amount, empty items)
+        // Arrange: действительно НЕВАЛИДНЫЙ payload (пустой Guid и пустой список позиций)
         var invalidRequest = new CreateOrderRequest(
-            CustomerId: Guid.Empty,
-            TotalAmount: -50.0m,
-            Items: []);
+            CustomerId: Guid.Empty, // <- Невалидный CustomerId
+            Street: "Baker Street 221B",
+            City: "London",
+            PostalCode: "NW1 6XE",
+            Country: "United Kingdom",
+            Currency: "USD",
+            Items: [] // <- Невалидно: пустой список позиций
+        );
 
         // Act
         var response = await _client.PostAsJsonAsync("/api/v2/orders", invalidRequest);
@@ -31,7 +36,6 @@ public sealed class OrdersEndpointTests(WebApplicationFactory<Program> factory)
         var problemDetails = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
         problemDetails.Should().NotBeNull();
         problemDetails!.Errors.Should().ContainKey("CustomerId");
-        problemDetails.Errors.Should().ContainKey("TotalAmount");
         problemDetails.Errors.Should().ContainKey("Items");
     }
 
