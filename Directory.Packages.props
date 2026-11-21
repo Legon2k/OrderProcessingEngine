@@ -10,6 +10,7 @@
     <PackageVersion Include="MediatR" Version="12.4.1" />
     <PackageVersion Include="FluentValidation" Version="11.11.0" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.4" />
     <!-- Security patch: override vulnerable transitive dependency (GHSA-v5pm-xwqc-g5wc) -->
     <PackageVersion Include="Microsoft.OpenApi" Version="2.7.5" />
     <!-- Persistence & Messaging -->

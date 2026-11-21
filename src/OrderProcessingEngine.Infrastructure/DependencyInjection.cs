@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using OrderProcessingEngine.Infrastructure.Persistence;
 using OrderProcessingEngine.Infrastructure.Persistence.Interceptors;
 using OrderProcessingEngine.Application.Common.Interfaces;
+using OrderProcessingEngine.Infrastructure.Persistence.Outbox;
 
 namespace OrderProcessingEngine.Infrastructure;
 
@@ -35,6 +36,8 @@ public static class DependencyInjection
         });
 
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationDbContext>());
+
+        services.AddHostedService<OutboxProcessorBackgroundService>();
 
         return services;
     }
