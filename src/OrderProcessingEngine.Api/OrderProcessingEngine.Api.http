@@ -1,34 +1,73 @@
 @host = http://localhost:5044
 
 ### 1. Minimal API (v2): Create Order (Valid payload)
+# Создает заказ в статусе PendingPayment и сохраняет orderId в переменную
 POST {{host}}/api/v2/orders
 Content-Type: application/json
 
 {
     "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-    "totalAmount": 199.99,
+    "street": "Baker Street 221B",
+    "city": "London",
+    "postalCode": "NW1 6XE",
+    "country": "United Kingdom",
+    "currency": "USD",
     "items": [
         {
             "productId": "8fa85f64-5717-4562-b3fc-2c963f66afa1",
             "quantity": 2,
-            "unitPrice": 99.99
+            "unitPrice": 49.99
+        },
+        {
+            "productId": "7ca85f64-5717-4562-b3fc-2c963f66afa7",
+            "quantity": 1,
+            "unitPrice": 100.01
         }
     ]
 }
 
-### 2. Minimal API (v2): Create Order (Invalid payload - triggers RFC 7807 ProblemDetails)
+> {%
+    // Сохраняем сгенерированный ID созданного заказа для последующих шагов
+    client.global.set("orderId", response.body.orderId);
+%}
+
+### 2. Minimal API (v2): Get Order by ID (Reads DTO, status: PendingPayment)
+# Ожидаем: 200 OK, totalAmount = 199.99, status = "PendingPayment"
+GET {{host}}/api/v2/orders/{{orderId}}
+Accept: application/json
+
+### 3. Minimal API (v2): Pay Order (Status transition)
+# Ожидаем: 204 No Content (генерирует OrderPaidDomainEvent в outbox)
+POST {{host}}/api/v2/orders/{{orderId}}/pay
+
+### 4. Minimal API (v2): Get Order by ID (Verify status changed to Paid)
+# Ожидаем: 200 OK, status = "Paid"
+GET {{host}}/api/v2/orders/{{orderId}}
+Accept: application/json
+
+### 5. Minimal API (v2): Pay Order Again (Negative test: triggers 409 Conflict)
+# Ожидаем: 409 Conflict с ProblemDetails ("Cannot pay order in status 'Paid'")
+POST {{host}}/api/v2/orders/{{orderId}}/pay
+
+### 6. Minimal API (v2): Create Order (Invalid payload - triggers RFC 7807 ProblemDetails)
+# Ожидаем: 400 Bad Request с подробным списком ошибок валидации
 POST {{host}}/api/v2/orders
 Content-Type: application/json
 
 {
     "customerId": "00000000-0000-0000-0000-000000000000",
-    "totalAmount": -10.0,
+    "street": "",
+    "city": "",
+    "postalCode": "",
+    "country": "",
+    "currency": "INVALID",
     "items": []
 }
 
-### 3. Classic Controller (v1): Get Order by ID
+### 7. Classic Controller (v1): Get Order by ID (Legacy controller)
 GET {{host}}/api/v1/mvc-orders/3fa85f64-5717-4562-b3fc-2c963f66afa6
 Accept: application/json
 
-### 4. Health Check
+### 8. Health Check (Verifies PostgreSQL connection via AddDbContextCheck)
+# Ожидаем: 200 OK ("Healthy")
 GET {{host}}/healthz
