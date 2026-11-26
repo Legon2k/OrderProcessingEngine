@@ -1,7 +1,8 @@
 using Microsoft.EntityFrameworkCore;
-using OrderProcessingEngine.Domain.Orders;
-using OrderProcessingEngine.Infrastructure.Persistence.Outbox;
 using OrderProcessingEngine.Application.Common.Interfaces;
+using OrderProcessingEngine.Domain.Orders;
+using OrderProcessingEngine.Infrastructure.Persistence.Inbox;
+using OrderProcessingEngine.Infrastructure.Persistence.Outbox;
 
 namespace OrderProcessingEngine.Infrastructure.Persistence;
 
@@ -12,12 +13,11 @@ public sealed class ApplicationDbContext : DbContext, IApplicationDbContext
 
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>(); // <- Added InboxMessages
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // Автоматически регистрирует все IEntityTypeConfiguration в этой сборке
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
-
         base.OnModelCreating(modelBuilder);
     }
 }
