@@ -10,6 +10,26 @@ jobs:
     build-and-test:
         runs-on: ubuntu-latest
 
+        services:
+            rabbitmq:
+                image: rabbitmq:3-management-alpine
+                ports:
+                    - 5672:5672
+                env:
+                    RABBITMQ_DEFAULT_USER: app
+                    RABBITMQ_DEFAULT_PASS: test
+                options: >-
+                    --health-cmd "rabbitmq-diagnostics -q ping"
+                    --health-interval 10s
+                    --health-timeout 5s
+                    --health-retries 5
+
+        env:
+            RabbitMQ__Host: localhost
+            RabbitMQ__Port: 5672
+            RabbitMQ__Username: app
+            RabbitMQ__Password: test
+
         steps:
             - name: Checkout repository
               uses: actions/checkout@v4
@@ -17,7 +37,7 @@ jobs:
             - name: Setup .NET SDK
               uses: actions/setup-dotnet@v4
               with:
-                  dotnet-version: '10.0.x' # Adjust to match your installed SDK version
+                  dotnet-version: '10.0.x'
 
             - name: Restore dependencies
               run: dotnet restore OrderProcessingEngine.slnx
