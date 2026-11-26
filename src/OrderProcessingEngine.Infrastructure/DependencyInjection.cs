@@ -6,6 +6,7 @@ using OrderProcessingEngine.Application.Common.Interfaces;
 using OrderProcessingEngine.Infrastructure.Persistence;
 using OrderProcessingEngine.Infrastructure.Persistence.Interceptors;
 using OrderProcessingEngine.Infrastructure.Persistence.Outbox;
+using OrderProcessingEngine.Infrastructure.Consumers;
 
 namespace OrderProcessingEngine.Infrastructure;
 
@@ -42,6 +43,9 @@ public static class DependencyInjection
         services.AddMassTransit(busConfig =>
         {
             busConfig.SetKebabCaseEndpointNameFormatter();
+
+            // Register our idempotent consumer
+            busConfig.AddConsumer<OrderCreatedIntegrationEventConsumer>();
 
             busConfig.UsingRabbitMq((context, cfg) =>
             {
