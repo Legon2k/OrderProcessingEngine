@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using OrderProcessingEngine.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -18,23 +17,31 @@ public class IntegrationTestWebAppFactory : WebApplicationFactory<Program>, IAsy
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        // Перенаправляем строку подключения к базе данных на запущенный Testcontainer
+        // Redirect connection string to the dynamically provisioned Testcontainer
         builder.UseSetting("ConnectionStrings:Database", _dbContainer.GetConnectionString());
     }
 
     public async Task InitializeAsync()
     {
-        // 1. Стартуем временный контейнер в Docker
+        // 1. Start the PostgreSQL Docker container
         await _dbContainer.StartAsync();
 
-        // 2. Автоматически накатываем все EF Core миграции на созданную базу
-        using var scope = Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        // 2. Apply migrations BEFORE starting the WebApplicationFactory host!
+        // This eliminates the race condition with OutboxProcessorBackgroundService.
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql(_dbContainer.GetConnectionString())
+            .Options;
+
+        await using var dbContext = new ApplicationDbContext(options);
         await dbContext.Database.MigrateAsync();
     }
 
     public new async Task DisposeAsync()
     {
+        // 1. Gracefully stop Kestrel, MassTransit, and all BackgroundServices first
+        await base.DisposeAsync();
+
+        // 2. Stop and dispose the Docker container cleanly
         await _dbContainer.StopAsync();
         await _dbContainer.DisposeAsync();
     }
