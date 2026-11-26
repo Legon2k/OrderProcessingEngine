@@ -17,6 +17,9 @@
         <!-- Для IApplicationDbContext и DbSet<T> -->
         <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.4"/>
         <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.4"/>
+        <!-- MassTransit with RabbitMQ transport -->
+        <PackageVersion Include="MassTransit" Version="8.3.6" />
+        <PackageVersion Include="MassTransit.RabbitMQ" Version="8.3.6" />
         <!-- Testing & Coverage -->
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0"/>
         <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.0"/>
