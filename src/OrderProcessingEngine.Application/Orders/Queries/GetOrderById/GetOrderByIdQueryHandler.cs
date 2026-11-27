@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Hybrid;
 using OrderProcessingEngine.Application.Common.Interfaces;
 using OrderProcessingEngine.Application.Common.Messaging;
 using OrderProcessingEngine.Application.Common.Results;
@@ -9,18 +10,38 @@ namespace OrderProcessingEngine.Application.Orders.Queries.GetOrderById;
 public sealed class GetOrderByIdQueryHandler : IQueryHandler<GetOrderByIdQuery, OrderResponse>
 {
     private readonly IApplicationDbContext _context;
+    private readonly HybridCache _cache;
 
-    public GetOrderByIdQueryHandler(IApplicationDbContext context)
+    public GetOrderByIdQueryHandler(IApplicationDbContext context, HybridCache cache)
     {
         _context = context;
+        _cache = cache;
     }
 
     public async Task<Result<OrderResponse>> Handle(GetOrderByIdQuery request, CancellationToken cancellationToken)
     {
-        var orderId = new OrderId(request.OrderId);
+        var cacheKey = $"orders:{request.OrderId}";
 
-        // Быстрая No-Tracking проекция сразу в DTO
-        var order = await _context.Orders
+        // HybridCache automatically handles L1 + L2 lookup and stampede protection
+        var order = await _cache.GetOrCreateAsync(
+            cacheKey,
+            async token => await FetchOrderFromDatabaseAsync(request.OrderId, token),
+            cancellationToken: cancellationToken);
+
+        if (order is null)
+        {
+            return Result.Failure<OrderResponse>(
+                Error.NotFound("Order.NotFound", $"Order with ID '{request.OrderId}' was not found."));
+        }
+
+        return Result.Success(order);
+    }
+
+    private async Task<OrderResponse?> FetchOrderFromDatabaseAsync(Guid orderIdGuid, CancellationToken cancellationToken)
+    {
+        var orderId = new OrderId(orderIdGuid);
+
+        return await _context.Orders
             .AsNoTracking()
             .Where(o => o.Id == orderId)
             .Select(o => new OrderResponse(
@@ -42,13 +63,5 @@ public sealed class GetOrderByIdQueryHandler : IQueryHandler<GetOrderByIdQuery, 
                     i.UnitPrice.Amount * i.Quantity)).ToList()
             ))
             .FirstOrDefaultAsync(cancellationToken);
-
-        if (order is null)
-        {
-            return Result.Failure<OrderResponse>(
-                Error.NotFound("Order.NotFound", $"Order with ID '{request.OrderId}' was not found."));
-        }
-
-        return Result.Success(order);
     }
 }

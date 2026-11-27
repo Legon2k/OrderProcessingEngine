@@ -64,6 +64,32 @@ public static class DependencyInjection
             });
         });
 
+        // 1. Configure Redis L2 Distributed Cache
+        var redisConnectionString = configuration.GetConnectionString("Redis")
+                                    ?? configuration["Redis:Configuration"]
+                                    ?? "localhost:6379";
+
+        services.AddStackExchangeRedisCache(options =>
+        {
+            options.Configuration = redisConnectionString;
+            options.InstanceName = "OrderProcessing_";
+        });
+
+        // 2. Configure HybridCache (L1 In-Memory + L2 Redis)
+        services.AddHybridCache(options =>
+        {
+            // Maximum size of cached entry in L1
+            options.MaximumPayloadBytes = 1024 * 1024; // 1 MB
+            options.MaximumKeyLength = 256;
+
+            // Default expiration settings
+            options.DefaultEntryOptions = new Microsoft.Extensions.Caching.Hybrid.HybridCacheEntryOptions
+            {
+                Expiration = TimeSpan.FromMinutes(10),       // L2 Redis TTL
+                LocalCacheExpiration = TimeSpan.FromMinutes(1) // L1 In-Memory TTL
+            };
+        });
+
         services.AddHostedService<OutboxProcessorBackgroundService>();
 
         return services;

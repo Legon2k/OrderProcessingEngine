@@ -20,6 +20,8 @@
         <!-- MassTransit with RabbitMQ transport -->
         <PackageVersion Include="MassTransit" Version="8.3.6" />
         <PackageVersion Include="MassTransit.RabbitMQ" Version="8.3.6" />
+        <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="9.3.0" />
+        <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.4" />
         <!-- Testing & Coverage -->
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0"/>
         <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.0"/>
