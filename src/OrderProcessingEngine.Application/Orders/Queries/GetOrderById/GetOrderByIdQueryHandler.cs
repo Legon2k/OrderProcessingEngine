@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Hybrid;
 using OrderProcessingEngine.Application.Common.Interfaces;
 using OrderProcessingEngine.Application.Common.Messaging;
 using OrderProcessingEngine.Application.Common.Results;
+using OrderProcessingEngine.Application.Orders.Common;
 using OrderProcessingEngine.Domain.Orders.ValueObjects;
 
 namespace OrderProcessingEngine.Application.Orders.Queries.GetOrderById;
@@ -20,12 +21,14 @@ public sealed class GetOrderByIdQueryHandler : IQueryHandler<GetOrderByIdQuery, 
 
     public async Task<Result<OrderResponse>> Handle(GetOrderByIdQuery request, CancellationToken cancellationToken)
     {
-        var cacheKey = $"orders:{request.OrderId}";
+        var cacheKey = OrderCacheKeys.ById(request.OrderId);
+        var tags = new[] { OrderCacheKeys.Tags.Order(request.OrderId), OrderCacheKeys.Tags.AllOrders };
 
-        // HybridCache automatically handles L1 + L2 lookup and stampede protection
+        // HybridCache binds the cached value to tags for group invalidation
         var order = await _cache.GetOrCreateAsync(
             cacheKey,
             async token => await FetchOrderFromDatabaseAsync(request.OrderId, token),
+            tags: tags,
             cancellationToken: cancellationToken);
 
         if (order is null)

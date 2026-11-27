@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Hybrid;
 using OrderProcessingEngine.Application.Common.Interfaces;
 using OrderProcessingEngine.Application.Common.Messaging;
 using OrderProcessingEngine.Application.Common.Results;
+using OrderProcessingEngine.Application.Orders.Common;
 using OrderProcessingEngine.Domain.Exceptions;
 using OrderProcessingEngine.Domain.Orders.ValueObjects;
 
@@ -38,9 +39,9 @@ public sealed class PayOrderCommandHandler : ICommandHandler<PayOrderCommand>
 
             await _context.SaveChangesAsync(cancellationToken);
 
-            // Invalidate order cache so subsequent reads fetch the updated "Paid" status
-            var cacheKey = $"orders:{request.OrderId}";
-            await _cache.RemoveAsync(cacheKey, cancellationToken);
+            // Invalidate by Tag: evicts any cached entry tagged with this OrderId
+            var orderTag = OrderCacheKeys.Tags.Order(request.OrderId);
+            await _cache.RemoveByTagAsync(orderTag, cancellationToken);
 
             return Result.Success();
         }
