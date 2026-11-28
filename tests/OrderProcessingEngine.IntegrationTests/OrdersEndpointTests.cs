@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OrderProcessingEngine.Api.Controllers;
 using OrderProcessingEngine.Api.Endpoints.Orders;
+using OrderProcessingEngine.Application.Orders.Queries.GetOrderById;
 using OrderProcessingEngine.Domain.Orders.Enums;
 using OrderProcessingEngine.Domain.Orders.ValueObjects;
 using OrderProcessingEngine.Infrastructure.Persistence;
@@ -19,7 +20,7 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
     private readonly HttpClient _client = factory.CreateClient();
 
     [Fact]
-    public async Task CreateOrderV2_WithValidPayload_ShouldPersistOrder_AndGenerateOutboxMessages_AndProcessThem()
+    public async Task OrderLifecycle_EndToEnd_ShouldPersist_PublishToRabbitMq_ConsumeInbox_AndInvalidateCache()
     {
         // 1. Arrange: Prepare a valid order creation payload
         var request = new CreateOrderRequest(
@@ -36,20 +37,21 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
             ]
         );
 
-        // 2. Act: Send HTTP POST request to create the order
-        var response = await _client.PostAsJsonAsync("/api/v2/orders", request);
+        // 2. Act: Create order via Minimal API
+        var createResponse = await _client.PostAsJsonAsync("/api/v2/orders", request);
 
-        // 3. Assert: Validate the HTTP response
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
-        var createdOrder = await response.Content.ReadFromJsonAsync<CreateOrderResponse>();
+        // 3. Assert: Validate HTTP 201 Created
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var createdOrder = await createResponse.Content.ReadFromJsonAsync<CreateOrderResponse>();
         createdOrder.Should().NotBeNull();
         createdOrder!.OrderId.Should().NotBeEmpty();
         createdOrder.Status.Should().Be(OrderStatus.PendingPayment.ToString());
 
         var orderId = new OrderId(createdOrder.OrderId);
         var orderIdString = createdOrder.OrderId.ToString();
+        Guid orderCreatedEventId;
 
-        // 4. Assert: Directly inspect the PostgreSQL database using ApplicationDbContext
+        // 4. Assert: Verify PostgreSQL persistence and Outbox messages
         using (var scope = factory.Services.CreateScope())
         {
             var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -63,23 +65,25 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
             orderInDb.Status.Should().Be(OrderStatus.PendingPayment);
             orderInDb.Items.Should().HaveCount(2);
 
-            // Read outbox messages and filter in-memory
             var allOutboxMessages = await dbContext.OutboxMessages.ToListAsync();
             var outboxMessages = allOutboxMessages
                 .Where(m => m.Content.Contains(orderIdString))
                 .ToList();
 
-            // 1 OrderCreatedDomainEvent + 2 OrderItemAddedDomainEvents = 3 total messages
             outboxMessages.Should().HaveCount(3, "1 OrderCreatedDomainEvent and 2 OrderItemAddedDomainEvents must be generated");
+
+            orderCreatedEventId = outboxMessages
+                .Single(m => m.Type.Contains("OrderCreatedDomainEvent"))
+                .Id;
         }
 
-        // 5. Assert: Verify the OutboxProcessorBackgroundService consumes and marks messages as processed
+        // 5. Assert: Wait for Outbox Worker -> RabbitMQ -> Inbox Consumer full asynchronous pipeline
         using (var scope = factory.Services.CreateScope())
         {
             var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
-            var timeout = DateTime.UtcNow.AddSeconds(10);
-            var allProcessed = false;
+            var timeout = DateTime.UtcNow.AddSeconds(15);
+            var outboxAndInboxCompleted = false;
 
             while (DateTime.UtcNow < timeout)
             {
@@ -87,28 +91,51 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
                     .AsNoTracking()
                     .ToListAsync();
 
-                var messages = allMessages
+                var outboxProcessed = allMessages
                     .Where(m => m.Content.Contains(orderIdString))
-                    .ToList();
+                    .All(m => m.ProcessedOnUtc != null);
 
-                // Wait until all 3 messages are processed by the background worker
-                if (messages.Count == 3 && messages.All(m => m.ProcessedOnUtc != null))
+                var inboxRecorded = await dbContext.InboxMessages
+                    .AsNoTracking()
+                    .AnyAsync(m => m.Id == orderCreatedEventId);
+
+                if (outboxProcessed && inboxRecorded)
                 {
-                    allProcessed = true;
+                    outboxAndInboxCompleted = true;
                     break;
                 }
 
-                await Task.Delay(1000);
+                await Task.Delay(500);
             }
 
-            allProcessed.Should().BeTrue("The background outbox worker must process all 3 messages and set ProcessedOnUtc");
+            outboxAndInboxCompleted.Should().BeTrue(
+                "Outbox worker must publish to RabbitMQ and Inbox consumer must record the EventId in inbox_messages");
         }
+
+        // 6. Act & Assert: Read Order (populates HybridCache L1 + Redis L2)
+        var getBeforePayResponse = await _client.GetAsync($"/api/v2/orders/{createdOrder.OrderId}");
+        getBeforePayResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var orderBeforePay = await getBeforePayResponse.Content.ReadFromJsonAsync<OrderResponse>();
+        orderBeforePay.Should().NotBeNull();
+        orderBeforePay!.Status.Should().Be(OrderStatus.PendingPayment.ToString());
+        orderBeforePay.TotalAmount.Should().Be(200.00m);
+
+        // 7. Act & Assert: Pay Order (must invalidate HybridCache by tag)
+        var payResponse = await _client.PostAsync($"/api/v2/orders/{createdOrder.OrderId}/pay", null);
+        payResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // 8. Act & Assert: Read Order again (must return fresh "Paid" status, proving cache invalidation worked)
+        var getAfterPayResponse = await _client.GetAsync($"/api/v2/orders/{createdOrder.OrderId}");
+        getAfterPayResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var orderAfterPay = await getAfterPayResponse.Content.ReadFromJsonAsync<OrderResponse>();
+        orderAfterPay.Should().NotBeNull();
+        orderAfterPay!.Status.Should().Be(OrderStatus.Paid.ToString());
     }
 
     [Fact]
     public async Task CreateOrderV2_WithInvalidPayload_ShouldReturn400ValidationProblemDetails()
     {
-        // Arrange: Provide an invalid payload (empty CustomerId and empty Items list)
+        // Arrange
         var invalidRequest = new CreateOrderRequest(
             CustomerId: Guid.Empty,
             Street: "",
@@ -119,10 +146,10 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
             Items: []
         );
 
-        // Act: Send POST request with invalid payload
+        // Act
         var response = await _client.PostAsJsonAsync("/api/v2/orders", invalidRequest);
 
-        // Assert: Verify RFC 7807 400 Bad Request with validation errors
+        // Assert
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var problemDetails = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
@@ -134,13 +161,13 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
     [Fact]
     public async Task GetMvcOrderById_ShouldReturn200Ok_WithExpectedPayload()
     {
-        // Arrange: Prepare an order identifier for the legacy v1 MVC endpoint
+        // Arrange
         var orderId = Guid.NewGuid();
 
-        // Act: Request order details via legacy MVC controller
+        // Act
         var response = await _client.GetAsync($"/api/v1/mvc-orders/{orderId}");
 
-        // Assert: Verify 200 OK
+        // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var payload = await response.Content.ReadFromJsonAsync<OrderDetailsResponse>();
