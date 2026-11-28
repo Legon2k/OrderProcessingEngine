@@ -1,3 +1,4 @@
+using OrderProcessingEngine.Api.Common.Extensions;
 using FluentValidation;
 using Microsoft.OpenApi;
 using Scalar.AspNetCore;
@@ -11,6 +12,9 @@ using OrderProcessingEngine.Infrastructure;
 using OrderProcessingEngine.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Enable OpenTelemetry Tracing, Metrics, and Structured Logs
+builder.AddObservability();
 
 builder.Services.AddScoped<TrackPerformanceFilter>();
 

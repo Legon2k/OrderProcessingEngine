@@ -1,3 +1,4 @@
+using OrderProcessingEngine.Application.Common.Observability;
 using System.Diagnostics;
 using System.Text.Json;
 using MassTransit;
@@ -102,6 +103,19 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
                         message.ProcessedOnUtc = DateTime.UtcNow;
                         continue;
                     }
+
+                    // Reconstruct parent ActivityContext from the W3C traceparent stored in Outbox
+                    ActivityContext.TryParse(message.TraceId, null, out var parentContext);
+
+                    // Start a child span linked to the original HTTP request trace
+                    // MassTransit automatically propagates Activity.Current through RabbitMQ headers
+                    using var activity = DiagnosticsConfig.ActivitySource.StartActivity(
+                        name: "Outbox.Publish",
+                        ActivityKind.Producer,
+                        parentContext);
+
+                    activity?.SetTag("outbox.message_id", message.Id);
+                    activity?.SetTag("outbox.event_type", message.Type);
 
                     // Map domain event to external Integration Event and publish to RabbitMQ
                     await PublishIntegrationEventAsync(domainEvent, message, dbContext, publishEndpoint, cancellationToken);

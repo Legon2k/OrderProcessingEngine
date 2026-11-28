@@ -1,3 +1,4 @@
+using OrderProcessingEngine.Application.Common.Observability;
 using OrderProcessingEngine.Application.Common.Interfaces;
 using OrderProcessingEngine.Application.Common.Messaging;
 using OrderProcessingEngine.Application.Common.Results;
@@ -46,6 +47,9 @@ public sealed class CreateOrderCommandHandler : ICommandHandler<CreateOrderComma
             // 3. Сохраняем (Outbox-интерцептор автоматически перехватит события и сохранит в outbox_messages)
             _context.Orders.Add(order);
             await _context.SaveChangesAsync(cancellationToken);
+
+            // Record custom business metric with currency tag
+            DiagnosticsConfig.OrdersCreatedCounter.Add(1, new KeyValuePair<string, object?>("currency", currency.Code));
 
             return Result.Success(order.Id);
         }

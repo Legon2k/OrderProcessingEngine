@@ -22,6 +22,13 @@
         <PackageVersion Include="MassTransit.RabbitMQ" Version="8.3.6" />
         <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="9.3.0" />
         <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.4" />
+        <!-- OpenTelemetry Observability -->
+        <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+        <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+        <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
+        <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
+        <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
+        <PackageVersion Include="Npgsql.OpenTelemetry" Version="10.0.3" />
         <!-- Testing & Coverage -->
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0"/>
         <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.0"/>
