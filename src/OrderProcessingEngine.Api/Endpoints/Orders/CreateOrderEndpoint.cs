@@ -70,6 +70,7 @@ public sealed class CreateOrderEndpoint : IEndpoint
         .WithSummary("Creates a new order")
         .WithTags("Orders v2 (Minimal API)")
         .WithRequestValidation<CreateOrderRequest>()
+        .WithIdempotency() // Runs after DTO validation; requires Idempotency-Key header
         .Produces<CreateOrderResponse>(StatusCodes.Status201Created)
         .ProducesProblem(StatusCodes.Status400BadRequest);
     }

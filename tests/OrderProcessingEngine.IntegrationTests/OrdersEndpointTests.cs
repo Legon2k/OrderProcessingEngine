@@ -37,15 +37,37 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
             ]
         );
 
-        // 2. Act: Create order via Minimal API
-        var createResponse = await _client.PostAsJsonAsync("/api/v2/orders", request);
+        // 2. Act: Create order via Minimal API with Idempotency-Key header
+        var idempotencyKey = Guid.NewGuid().ToString();
+        using var createHttpRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v2/orders")
+        {
+            Content = JsonContent.Create(request)
+        };
+        createHttpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+
+        var createResponse = await _client.SendAsync(createHttpRequest);
 
         // 3. Assert: Validate HTTP 201 Created
         createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+
         var createdOrder = await createResponse.Content.ReadFromJsonAsync<CreateOrderResponse>();
         createdOrder.Should().NotBeNull();
         createdOrder!.OrderId.Should().NotBeEmpty();
         createdOrder.Status.Should().Be(OrderStatus.PendingPayment.ToString());
+
+        // Assert: Replaying the exact same Idempotency-Key must return cached 201 without creating a duplicate order
+        using var replayHttpRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v2/orders")
+        {
+            Content = JsonContent.Create(request)
+        };
+        replayHttpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+
+        var replayResponse = await _client.SendAsync(replayHttpRequest);
+        replayResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        replayResponse.Headers.Should().ContainKey("X-Idempotent-Replayed");
+
+        var replayedOrder = await replayResponse.Content.ReadFromJsonAsync<CreateOrderResponse>();
+        replayedOrder!.OrderId.Should().Be(createdOrder.OrderId);
 
         var orderId = new OrderId(createdOrder.OrderId);
         var orderIdString = createdOrder.OrderId.ToString();

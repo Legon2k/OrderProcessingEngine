@@ -7,6 +7,10 @@ using OrderProcessingEngine.Infrastructure.Persistence;
 using OrderProcessingEngine.Infrastructure.Persistence.Interceptors;
 using OrderProcessingEngine.Infrastructure.Persistence.Outbox;
 using OrderProcessingEngine.Infrastructure.Consumers;
+using Microsoft.Extensions.Caching.StackExchangeRedis;
+using OrderProcessingEngine.Infrastructure.Caching;
+using StackExchange.Redis;
+using Microsoft.Extensions.Caching.Hybrid;
 
 namespace OrderProcessingEngine.Infrastructure;
 
@@ -69,11 +73,23 @@ public static class DependencyInjection
                                     ?? configuration["Redis:Configuration"]
                                     ?? "localhost:6379";
 
+        var redisConfigOptions = ConfigurationOptions.Parse(redisConnectionString);
+        redisConfigOptions.AbortOnConnectFail = false;
+
+        // Register a single shared Redis connection pool for both HybridCache and Idempotency
+        services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisConfigOptions));
+
         services.AddStackExchangeRedisCache(options =>
         {
-            options.Configuration = redisConnectionString;
             options.InstanceName = "OrderProcessing_";
+            options.ConfigurationOptions = redisConfigOptions;
         });
+
+        services.AddOptions<RedisCacheOptions>()
+            .Configure<IConnectionMultiplexer>((options, multiplexer) =>
+            {
+                options.ConnectionMultiplexerFactory = () => Task.FromResult(multiplexer);
+            });
 
         // 2. Configure HybridCache (L1 In-Memory + L2 Redis)
         services.AddHybridCache(options =>
@@ -83,12 +99,15 @@ public static class DependencyInjection
             options.MaximumKeyLength = 256;
 
             // Default expiration settings
-            options.DefaultEntryOptions = new Microsoft.Extensions.Caching.Hybrid.HybridCacheEntryOptions
+            options.DefaultEntryOptions = new HybridCacheEntryOptions
             {
-                Expiration = TimeSpan.FromMinutes(10),       // L2 Redis TTL
+                Expiration = TimeSpan.FromMinutes(10),         // L2 Redis TTL
                 LocalCacheExpiration = TimeSpan.FromMinutes(1) // L1 In-Memory TTL
             };
         });
+
+        // 3. Register Redis-backed Idempotency Store
+        services.AddSingleton<IIdempotencyStore, RedisIdempotencyStore>();
 
         services.AddHostedService<OutboxProcessorBackgroundService>();
 
