@@ -23,6 +23,8 @@ public sealed class GetOrderByIdEndpoint : IEndpoint
             .WithName("GetOrderByIdV2")
             .WithSummary("Gets an order by ID")
             .WithTags("Orders v2 (Minimal API)")
+            .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .Produces<OrderResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }

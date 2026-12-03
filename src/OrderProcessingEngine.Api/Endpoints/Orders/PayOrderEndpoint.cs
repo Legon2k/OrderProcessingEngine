@@ -23,6 +23,8 @@ public sealed class PayOrderEndpoint : IEndpoint
             .WithName("PayOrderV2")
             .WithSummary("Marks an order as paid")
             .WithTags("Orders v2 (Minimal API)")
+            .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)

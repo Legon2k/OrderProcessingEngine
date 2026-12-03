@@ -46,6 +46,8 @@ builder.Services.AddEndpoints(apiAssembly);
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 
+builder.Services.AddApiRateLimiting(builder.Configuration);
+
 // Add classic MVC Controllers support
 builder.Services.AddControllers();
 
@@ -91,6 +93,8 @@ if (builder.Environment.IsEnvironment("QA"))
 {
     builder.Configuration.AddUserSecrets<Program>(optional: true);
 }
+
+app.UseRateLimiter(); // Enforces rate limiting policies before endpoint execution
 
 // Map classic Controller routes
 app.MapControllers();

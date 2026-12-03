@@ -69,6 +69,8 @@ public sealed class CreateOrderEndpoint : IEndpoint
         .WithName("CreateOrderV2")
         .WithSummary("Creates a new order")
         .WithTags("Orders v2 (Minimal API)")
+        .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
+        .ProducesProblem(StatusCodes.Status429TooManyRequests)
         .WithRequestValidation<CreateOrderRequest>()
         .WithIdempotency() // Runs after DTO validation; requires Idempotency-Key header
         .Produces<CreateOrderResponse>(StatusCodes.Status201Created)
