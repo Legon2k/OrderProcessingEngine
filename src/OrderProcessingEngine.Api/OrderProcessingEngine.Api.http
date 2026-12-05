@@ -69,6 +69,10 @@ Content-Type: application/json
 GET {{host}}/api/v1/mvc-orders/3fa85f64-5717-4562-b3fc-2c963f66afa6
 Accept: application/json
 
-### 8. Health Check (Verifies PostgreSQL connection via AddDbContextCheck)
+### 8. Health Check for host (Verifies if host alive)
 # Ожидаем: 200 OK ("Healthy")
-GET {{host}}/healthz
+GET {{host}}/health/live
+
+### 9. Health Check for underlayed services (Verifies db, redis and masstransit)
+# Ожидаем: 200 OK ("Healthy")
+GET {{host}}/health/ready

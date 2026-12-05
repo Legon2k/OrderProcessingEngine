@@ -9,7 +9,6 @@ using OrderProcessingEngine.Application;
 using OrderProcessingEngine.Domain.Common.Json;
 using OrderProcessingEngine.Domain.Orders.ValueObjects;
 using OrderProcessingEngine.Infrastructure;
-using OrderProcessingEngine.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -66,10 +65,7 @@ builder.Services.AddOpenApi(options =>
     });
 });
 
-builder.Services.AddHealthChecks();
-
-builder.Services.AddHealthChecks()
-    .AddDbContextCheck<ApplicationDbContext>("database");
+builder.Services.AddProductionHealthChecks();
 
 var app = builder.Build();
 
@@ -102,7 +98,7 @@ app.MapControllers();
 // --- Map Minimal API Endpoints ---
 app.MapEndpoints();
 
-app.MapHealthChecks("/healthz");
+app.MapProductionHealthChecks();
 
 app.Run();
 
