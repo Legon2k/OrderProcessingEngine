@@ -11,6 +11,7 @@ using Microsoft.Extensions.Caching.StackExchangeRedis;
 using OrderProcessingEngine.Infrastructure.Caching;
 using StackExchange.Redis;
 using Microsoft.Extensions.Caching.Hybrid;
+using Npgsql;
 
 namespace OrderProcessingEngine.Infrastructure;
 
@@ -42,6 +43,10 @@ public static class DependencyInjection
         });
 
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationDbContext>());
+
+        // Shared NpgsqlDataSource for Dapper read queries (traced by Npgsql.OpenTelemetry)
+        services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+        services.AddSingleton<ISqlConnectionFactory, NpgsqlConnectionFactory>();
 
         // MassTransit configuration with RabbitMQ transport
         services.AddMassTransit(busConfig =>

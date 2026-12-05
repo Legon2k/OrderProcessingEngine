@@ -130,6 +130,14 @@ namespace OrderProcessingEngine.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedAtUtc", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("ix_orders_created_at_utc_id_desc");
+
+                    b.HasIndex("Status", "CreatedAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("ix_orders_status_created_at_utc_id_desc");
+
                     b.ToTable("orders", (string)null);
                 });
 

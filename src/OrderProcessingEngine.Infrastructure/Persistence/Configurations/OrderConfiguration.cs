@@ -86,5 +86,15 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
 
         builder.Property<DateTime?>(UpdateAuditableEntitiesInterceptor.UpdatedAtUtc)
             .HasColumnName("updated_at_utc");
+
+        // Composite B-Tree index for unfiltered Keyset Pagination: ORDER BY created_at_utc DESC, id DESC
+        builder.HasIndex(UpdateAuditableEntitiesInterceptor.CreatedAtUtc, nameof(Order.Id))
+            .IsDescending(true, true)
+            .HasDatabaseName("ix_orders_created_at_utc_id_desc");
+
+        // Composite B-Tree index for status-filtered Keyset Pagination
+        builder.HasIndex(nameof(Order.Status), UpdateAuditableEntitiesInterceptor.CreatedAtUtc, nameof(Order.Id))
+            .IsDescending(false, true, true)
+            .HasDatabaseName("ix_orders_status_created_at_utc_id_desc");
     }
 }

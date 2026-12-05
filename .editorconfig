@@ -32,3 +32,8 @@ csharp_style_prefer_primary_constructors = true:suggestion
 
 # Disable LoggerMessage delegate requirement (allows direct logger.Log* calls)
 dotnet_diagnostic.CA1848.severity = none
+
+# Suppress analyzer rules triggered by EF Core scaffolded migration code
+[**/Migrations/*.cs]
+dotnet_diagnostic.CA1825.severity = none
+dotnet_diagnostic.CA1861.severity = none
