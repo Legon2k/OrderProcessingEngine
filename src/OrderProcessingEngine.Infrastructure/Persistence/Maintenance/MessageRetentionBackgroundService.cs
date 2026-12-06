@@ -4,17 +4,18 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OrderProcessingEngine.Application.Common.Observability;
 
 namespace OrderProcessingEngine.Infrastructure.Persistence.Maintenance;
 
 public sealed class MessageRetentionBackgroundService : BackgroundService
 {
     private const int DeleteBatchSize = 5_000;
-    private static readonly TimeSpan CleanupInterval = TimeSpan.FromHours(1);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<MessageRetentionBackgroundService> _logger;
     private readonly TimeSpan _retentionPeriod;
+    private readonly TimeSpan _cleanupInterval;
 
     public MessageRetentionBackgroundService(
         IServiceScopeFactory scopeFactory,
@@ -24,24 +25,29 @@ public sealed class MessageRetentionBackgroundService : BackgroundService
         _scopeFactory = scopeFactory;
         _logger = logger;
 
-        var rawRetentionDays = configuration["Retention:MessageRetentionDays"];
-        var retentionDays = int.TryParse(rawRetentionDays, CultureInfo.InvariantCulture, out var parsedDays)
-            ? parsedDays
-            : 7;
+        var retentionDays = int.TryParse(
+            configuration["Retention:MessageRetentionDays"],
+            CultureInfo.InvariantCulture,
+            out var parsedDays) ? parsedDays : 7;
+
+        var intervalSeconds = int.TryParse(
+            configuration["Retention:CleanupIntervalSeconds"],
+            CultureInfo.InvariantCulture,
+            out var parsedSeconds) ? parsedSeconds : 3600; // Default: 1 hour
 
         _retentionPeriod = TimeSpan.FromDays(Math.Max(1, retentionDays));
+        _cleanupInterval = TimeSpan.FromSeconds(Math.Max(5, intervalSeconds));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation(
-            "Message Retention Background Service started (Retention: {Days} days, Interval: {Hours}h).",
+            "Message Retention Background Service started (Retention: {Days}d, Interval: {Seconds}s).",
             _retentionPeriod.TotalDays,
-            CleanupInterval.TotalHours);
+            _cleanupInterval.TotalSeconds);
 
-        using var timer = new PeriodicTimer(CleanupInterval);
+        using var timer = new PeriodicTimer(_cleanupInterval);
 
-        // Wait for the first tick before purging so startup stays clean and fast
         while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken))
         {
             try
@@ -64,13 +70,16 @@ public sealed class MessageRetentionBackgroundService : BackgroundService
         DateTime cutoffUtc,
         CancellationToken cancellationToken = default)
     {
+        // Emit a dedicated OTel span visible in Aspire Dashboard Traces
+        using var activity = DiagnosticsConfig.ActivitySource.StartActivity("Maintenance.PurgeExpiredMessages");
+        activity?.SetTag("retention.cutoff_utc", cutoffUtc.ToString("O"));
+
         using var scope = _scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
         var totalOutboxDeleted = 0;
         var totalInboxDeleted = 0;
 
-        // Drain expired processed outbox messages in bounded batches (preserves dead-lettered rows where processed_on_utc IS NULL)
         int deleted;
         do
         {
@@ -91,7 +100,6 @@ public sealed class MessageRetentionBackgroundService : BackgroundService
         }
         while (deleted == DeleteBatchSize && !cancellationToken.IsCancellationRequested);
 
-        // Drain expired inbox messages in bounded batches
         do
         {
             deleted = await dbContext.Database.ExecuteSqlInterpolatedAsync(
@@ -110,14 +118,15 @@ public sealed class MessageRetentionBackgroundService : BackgroundService
         }
         while (deleted == DeleteBatchSize && !cancellationToken.IsCancellationRequested);
 
-        if (totalOutboxDeleted > 0 || totalInboxDeleted > 0)
-        {
-            _logger.LogInformation(
-                "Purged {OutboxCount} outbox messages and {InboxCount} inbox messages older than {CutoffUtc:O}.",
-                totalOutboxDeleted,
-                totalInboxDeleted,
-                cutoffUtc);
-        }
+        activity?.SetTag("retention.outbox_deleted", totalOutboxDeleted);
+        activity?.SetTag("retention.inbox_deleted", totalInboxDeleted);
+
+        // Always log a heartbeat summary per sweep so operations can verify liveness
+        _logger.LogInformation(
+            "Retention sweep completed: purged {OutboxCount} outbox and {InboxCount} inbox messages older than {CutoffUtc:O}.",
+            totalOutboxDeleted,
+            totalInboxDeleted,
+            cutoffUtc);
 
         return (totalOutboxDeleted, totalInboxDeleted);
     }
