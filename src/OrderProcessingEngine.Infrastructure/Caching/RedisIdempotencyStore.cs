@@ -18,16 +18,20 @@ public sealed class RedisIdempotencyStore : IIdempotencyStore
 
     public async Task<IdempotencyAcquireResult> TryAcquireAsync(
         string key,
+        string? requestHash,
         TimeSpan inFlightTtl,
         CancellationToken cancellationToken = default)
     {
         var db = _redis.GetDatabase();
         var redisKey = FormatKey(key);
 
-        var inFlightRecord = new IdempotencyRecord(IdempotencyStatus.InFlight);
+        var inFlightRecord = new IdempotencyRecord(
+            Status: IdempotencyStatus.InFlight,
+            RequestHash: requestHash);
+
         var payload = JsonSerializer.Serialize(inFlightRecord, JsonOptions);
 
-        // Atomic SET NX EX: succeeds only if no request with this key is active or completed
+        // Atomic SET NX EX
         var acquired = await db.StringSetAsync(
             redisKey,
             payload,
@@ -39,16 +43,26 @@ public sealed class RedisIdempotencyStore : IIdempotencyStore
             return IdempotencyAcquireResult.Acquired();
         }
 
-        // Key already exists — inspect whether it is still InFlight or already Completed
         var existingValue = await db.StringGetAsync(redisKey);
         if (existingValue.IsNullOrEmpty)
         {
-            // Edge case: key expired right between SET NX and GET — ask client to retry
             return IdempotencyAcquireResult.InFlight();
         }
 
         var existingRecord = JsonSerializer.Deserialize<IdempotencyRecord>(existingValue.ToString(), JsonOptions);
-        if (existingRecord is null || existingRecord.Status == IdempotencyStatus.InFlight)
+        if (existingRecord is null)
+        {
+            return IdempotencyAcquireResult.InFlight();
+        }
+
+        // Reject reuse of an Idempotency-Key with a different request payload
+        if (!string.IsNullOrEmpty(existingRecord.RequestHash) &&
+            !string.Equals(existingRecord.RequestHash, requestHash, StringComparison.Ordinal))
+        {
+            return IdempotencyAcquireResult.PayloadMismatch();
+        }
+
+        if (existingRecord.Status == IdempotencyStatus.InFlight)
         {
             return IdempotencyAcquireResult.InFlight();
         }

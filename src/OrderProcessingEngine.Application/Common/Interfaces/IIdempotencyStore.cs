@@ -11,13 +11,15 @@ public sealed record IdempotencyRecord(
     int StatusCode = 0,
     string? BodyJson = null,
     string? ContentType = null,
-    IReadOnlyDictionary<string, string>? Headers = null);
+    IReadOnlyDictionary<string, string>? Headers = null,
+    string? RequestHash = null);
 
 public enum IdempotencyAcquireOutcome
 {
     Acquired = 1,
     InFlight = 2,
-    Completed = 3
+    Completed = 3,
+    PayloadMismatch = 4
 }
 
 public sealed record IdempotencyAcquireResult(
@@ -27,12 +29,14 @@ public sealed record IdempotencyAcquireResult(
     public static IdempotencyAcquireResult Acquired() => new(IdempotencyAcquireOutcome.Acquired);
     public static IdempotencyAcquireResult InFlight() => new(IdempotencyAcquireOutcome.InFlight);
     public static IdempotencyAcquireResult Completed(IdempotencyRecord record) => new(IdempotencyAcquireOutcome.Completed, record);
+    public static IdempotencyAcquireResult PayloadMismatch() => new(IdempotencyAcquireOutcome.PayloadMismatch);
 }
 
 public interface IIdempotencyStore
 {
     Task<IdempotencyAcquireResult> TryAcquireAsync(
         string key,
+        string? requestHash,
         TimeSpan inFlightTtl,
         CancellationToken cancellationToken = default);
 

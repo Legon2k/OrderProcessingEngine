@@ -5,7 +5,6 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using OrderProcessingEngine.Api.Endpoints.Orders;
 using OrderProcessingEngine.Application.Common.Interfaces;
-using Xunit;
 
 namespace OrderProcessingEngine.IntegrationTests;
 
@@ -36,7 +35,7 @@ public sealed class EdgeProtectionAndHealthTests(IntegrationTestWebAppFactory fa
         var scopedKey = $"POST:/api/v2/orders:{idempotencyKey}";
 
         var store = factory.Services.GetRequiredService<IIdempotencyStore>();
-        var acquire = await store.TryAcquireAsync(scopedKey, TimeSpan.FromMinutes(1));
+        var acquire = await store.TryAcquireAsync(scopedKey, requestHash: null, TimeSpan.FromMinutes(1));
         acquire.Outcome.Should().Be(IdempotencyAcquireOutcome.Acquired);
 
         try
@@ -113,6 +112,45 @@ public sealed class EdgeProtectionAndHealthTests(IntegrationTestWebAppFactory fa
             .ToList();
 
         checkNames.Should().Contain(["postgresql", "redis", "masstransit-bus"]);
+    }
+
+    [Fact]
+    public async Task CreateOrderV2_WhenIdempotencyKeyReusedWithDifferentPayload_ShouldReturn422UnprocessableEntity()
+    {
+        // Arrange: Create an order with a specific Idempotency-Key
+        var idempotencyKey = Guid.NewGuid().ToString();
+        var originalRequest = BuildValidRequest();
+
+        using var firstHttpRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v2/orders")
+        {
+            Content = JsonContent.Create(originalRequest)
+        };
+        firstHttpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+
+        var firstResponse = await _client.SendAsync(firstHttpRequest);
+        firstResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        // Act: Reuse the exact same Idempotency-Key with a DIFFERENT payload (different city & price)
+        var modifiedRequest = originalRequest with
+        {
+            City = "Manchester",
+            Items = [new(Guid.NewGuid(), Quantity: 5, UnitPrice: 99.00m)]
+        };
+
+        using var mismatchedHttpRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v2/orders")
+        {
+            Content = JsonContent.Create(modifiedRequest)
+        };
+        mismatchedHttpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+
+        var mismatchedResponse = await _client.SendAsync(mismatchedHttpRequest);
+
+        // Assert: Must reject with 422 Unprocessable Entity (RFC 7807 ProblemDetails)
+        mismatchedResponse.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        mismatchedResponse.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+
+        var problemBody = await mismatchedResponse.Content.ReadAsStringAsync();
+        problemBody.Should().Contain("Idempotency.PayloadMismatch");
     }
 
     private static CreateOrderRequest BuildValidRequest() => new(

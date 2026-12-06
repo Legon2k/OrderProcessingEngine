@@ -72,7 +72,7 @@ public sealed class CreateOrderEndpoint : IEndpoint
         .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
         .ProducesProblem(StatusCodes.Status429TooManyRequests)
         .WithRequestValidation<CreateOrderRequest>()
-        .WithIdempotency() // Runs after DTO validation; requires Idempotency-Key header
+        .WithIdempotency<CreateOrderRequest>() // Enables SHA-256 request payload fingerprinting
         .Produces<CreateOrderResponse>(StatusCodes.Status201Created)
         .ProducesProblem(StatusCodes.Status400BadRequest);
     }
