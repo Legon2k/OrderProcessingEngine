@@ -70,7 +70,7 @@ export function orderLifecycle() {
             'Content-Type': 'application/json',
             'Idempotency-Key': idempotencyKey,
         },
-        tags: { endpoint: 'create_order' },
+        tags: { name: 'POST /api/v2/orders', endpoint: 'create_order' },
     };
 
     // 1. Create Order (PostgreSQL + Outbox + Redis Idempotency Lock)
@@ -91,7 +91,10 @@ export function orderLifecycle() {
 
     // 2. Simulate client network retry in 25% of iterations (Idempotency-Key Replay)
     if (Math.random() < 0.25) {
-        const replayRes = http.post(`${BASE_URL}/api/v2/orders`, payload, postParams);
+        const replayRes = http.post(`${BASE_URL}/api/v2/orders`, payload, {
+            headers: postParams.headers,
+            tags: { name: 'POST /api/v2/orders', endpoint: 'create_order_replay' },
+        });
         idempotentReplayDuration.add(replayRes.timings.duration);
         idempotentReplays.add(1);
 
@@ -105,7 +108,7 @@ export function orderLifecycle() {
 
     // 3. Cold GET (populates HybridCache L1 + L2 Redis)
     const coldGetRes = http.get(`${BASE_URL}/api/v2/orders/${orderId}`, {
-        tags: { endpoint: 'get_order_cold' },
+        tags: { name: 'GET /api/v2/orders/{id}', endpoint: 'get_order_cold' },
     });
     check(coldGetRes, {
         'Cold GET status is 200': (r) => r.status === 200,
@@ -115,7 +118,7 @@ export function orderLifecycle() {
     // 4. Three consecutive hot GETs (served from HybridCache L1 In-Memory)
     for (let i = 0; i < 3; i++) {
         const hotGetRes = http.get(`${BASE_URL}/api/v2/orders/${orderId}`, {
-            tags: { endpoint: 'get_order_cached' },
+            tags: { name: 'GET /api/v2/orders/{id}', endpoint: 'get_order_cached' },
         });
         cachedGetDuration.add(hotGetRes.timings.duration);
         check(hotGetRes, {
@@ -125,7 +128,7 @@ export function orderLifecycle() {
 
     // 5. Pay Order (emits OrderPaidDomainEvent + invalidates HybridCache by tag)
     const payRes = http.post(`${BASE_URL}/api/v2/orders/${orderId}/pay`, null, {
-        tags: { endpoint: 'pay_order' },
+        tags: { name: 'POST /api/v2/orders/{id}/pay', endpoint: 'pay_order' },
     });
     check(payRes, {
         'POST /pay status is 204': (r) => r.status === 204,
@@ -133,7 +136,7 @@ export function orderLifecycle() {
 
     // 6. Verify fresh state after tag-based cache invalidation
     const afterPayRes = http.get(`${BASE_URL}/api/v2/orders/${orderId}`, {
-        tags: { endpoint: 'get_order_after_pay' },
+        tags: { name: 'GET /api/v2/orders/{id}', endpoint: 'get_order_after_pay' },
     });
     check(afterPayRes, {
         'GET after pay status is 200': (r) => r.status === 200,
@@ -153,7 +156,7 @@ export function cursorPagination() {
             : `${BASE_URL}/api/v2/orders?pageSize=20`;
 
         const res = http.get(url, {
-            tags: { endpoint: 'get_orders_paged' },
+            tags: { name: 'GET /api/v2/orders?paged', endpoint: 'get_orders_paged' },
         });
         cursorPageDuration.add(res.timings.duration);
 
