@@ -25,5 +25,12 @@ jobs:
             - name: Build solution
               run: dotnet build OrderProcessingEngine.slnx --no-restore -c Release
 
-            - name: Run Architecture & Integration Tests
+            - name: Run Unit, Architecture & Testcontainers Integration Tests
               run: dotnet test OrderProcessingEngine.slnx --no-build -c Release --verbosity normal
+
+            - name: Verify Ubuntu Chiseled Docker Image Build & Non-Root User
+              run: |
+                  docker build -t order-processing-api:ci .
+                  USER_UID=$(docker inspect --format='{{.Config.User}}' order-processing-api:ci)
+                  echo "Detected image runtime UID: $USER_UID"
+                  test "$USER_UID" = "1654"
