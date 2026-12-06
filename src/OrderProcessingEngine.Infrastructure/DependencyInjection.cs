@@ -12,6 +12,7 @@ using OrderProcessingEngine.Infrastructure.Caching;
 using StackExchange.Redis;
 using Microsoft.Extensions.Caching.Hybrid;
 using Npgsql;
+using OrderProcessingEngine.Infrastructure.Persistence.Maintenance;
 
 namespace OrderProcessingEngine.Infrastructure;
 
@@ -115,6 +116,10 @@ public static class DependencyInjection
         services.AddSingleton<IIdempotencyStore, RedisIdempotencyStore>();
 
         services.AddHostedService<OutboxProcessorBackgroundService>();
+
+        // Register background message retention purge job
+        services.AddSingleton<MessageRetentionBackgroundService>();
+        services.AddHostedService(sp => sp.GetRequiredService<MessageRetentionBackgroundService>());
 
         return services;
     }
