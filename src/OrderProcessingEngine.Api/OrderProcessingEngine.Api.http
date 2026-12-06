@@ -1,10 +1,16 @@
+# Use http://localhost:8080 when running the containerized Chiseled stack (`make stack-up`)
 @host = http://localhost:5044
+@idemTestKey = aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
 
-### 1. Minimal API (v2): Create Order (Valid payload)
-# Создает заказ в статусе PendingPayment и сохраняет orderId в переменную
+### ============================================================================
+### ORDER LIFECYCLE (Create -> Add Item -> Read -> Pay -> Cancel)
+### ============================================================================
+
+### 1. Create Order (v2) - Valid payload with fresh Idempotency-Key
+# Expected: 201 Created, status = "PendingPayment"
 POST {{host}}/api/v2/orders
 Content-Type: application/json
-Idempotency-Key: 11111111-2222-3333-4444-555555555555
+Idempotency-Key: {{$uuid}}
 
 {
     "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
@@ -28,32 +34,180 @@ Idempotency-Key: 11111111-2222-3333-4444-555555555555
 }
 
 > {%
-    // Сохраняем сгенерированный ID созданного заказа для последующих шагов
     client.global.set("orderId", response.body.orderId);
 %}
 
-### 2. Minimal API (v2): Get Order by ID (Reads DTO, status: PendingPayment)
-# Ожидаем: 200 OK, totalAmount = 199.99, status = "PendingPayment"
+### 2. Add Item to Pending Order (v2)
+# Expected: 204 No Content (invalidates HybridCache tag and emits OrderItemAddedDomainEvent)
+POST {{host}}/api/v2/orders/{{orderId}}/items
+Content-Type: application/json
+Idempotency-Key: {{$uuid}}
+
+{
+    "productId": "9da85f64-5717-4562-b3fc-2c963f66afa9",
+    "unitPrice": 25.00,
+    "currency": "USD",
+    "quantity": 2
+}
+
+### 3. Get Order by ID (v2) - Populates HybridCache L1 + L2 Redis
+# Expected: 200 OK, totalAmount = 249.99, items = 3, status = "PendingPayment"
 GET {{host}}/api/v2/orders/{{orderId}}
 Accept: application/json
 
-### 3. Minimal API (v2): Pay Order (Status transition)
-# Ожидаем: 204 No Content (генерирует OrderPaidDomainEvent в outbox)
+### 4. Pay Order (v2) - Status transition to Paid
+# Expected: 204 No Content (emits OrderPaidIntegrationEvent and invalidates cache by tag)
 POST {{host}}/api/v2/orders/{{orderId}}/pay
 
-### 4. Minimal API (v2): Get Order by ID (Verify status changed to Paid)
-# Ожидаем: 200 OK, status = "Paid"
+### 5. Get Order by ID (v2) - Verify status changed to Paid (fresh after cache invalidation)
+# Expected: 200 OK, status = "Paid"
 GET {{host}}/api/v2/orders/{{orderId}}
 Accept: application/json
 
-### 5. Minimal API (v2): Pay Order Again (Negative test: triggers 409 Conflict)
-# Ожидаем: 409 Conflict с ProblemDetails ("Cannot pay order in status 'Paid'")
+### 6. Negative: Pay Order Again (Domain invariant check)
+# Expected: 409 Conflict (RFC 7807 ProblemDetails: "Cannot pay order in status 'Paid'")
 POST {{host}}/api/v2/orders/{{orderId}}/pay
 
-### 6. Minimal API (v2): Create Order (Invalid payload - triggers RFC 7807 ProblemDetails)
-# Ожидаем: 400 Bad Request с подробным списком ошибок валидации
+### 7. Negative: Add Item to Already Paid Order (Domain invariant check)
+# Expected: 409 Conflict (RFC 7807 ProblemDetails: "Order cannot be modified when in status 'Paid'")
+POST {{host}}/api/v2/orders/{{orderId}}/items
+Content-Type: application/json
+
+{
+    "productId": "11a85f64-5717-4562-b3fc-2c963f66afa1",
+    "unitPrice": 10.00,
+    "currency": "USD",
+    "quantity": 1
+}
+
+### 8. Cancel Order (v2) - Status transition to Cancelled
+# Expected: 204 No Content (emits OrderCancelledIntegrationEvent and invalidates cache by tag)
+POST {{host}}/api/v2/orders/{{orderId}}/cancel
+Content-Type: application/json
+
+{
+    "reason": "Customer requested cancellation before shipment"
+}
+
+### 9. Get Order by ID (v2) - Verify status changed to Cancelled
+# Expected: 200 OK, status = "Cancelled"
+GET {{host}}/api/v2/orders/{{orderId}}
+Accept: application/json
+
+### 10. Negative: Cancel Order Again (Domain invariant check)
+# Expected: 409 Conflict (RFC 7807 ProblemDetails: "Cannot cancel order in status 'Cancelled'")
+POST {{host}}/api/v2/orders/{{orderId}}/cancel
+Content-Type: application/json
+
+{
+    "reason": "Duplicate cancellation attempt"
+}
+
+### ============================================================================
+### KEYSET (CURSOR) PAGINATION (Dapper Read-Side)
+### ============================================================================
+
+### 11. List Orders - Page 1 (Captures Base64Url nextCursor)
+# Expected: 200 OK, up to 2 items ordered by (CreatedAtUtc DESC, Id DESC)
+GET {{host}}/api/v2/orders?pageSize=2
+Accept: application/json
+
+> {%
+    if (response.body && response.body.nextCursor) {
+        client.global.set("nextCursor", response.body.nextCursor);
+    }
+%}
+
+### 12. List Orders - Page 2 (Using captured nextCursor)
+# Expected: 200 OK, next 2 items without duplicates
+GET {{host}}/api/v2/orders?pageSize=2&cursor={{nextCursor}}
+Accept: application/json
+
+### 13. List Orders - Filtered by Status
+# Expected: 200 OK, only Cancelled orders
+GET {{host}}/api/v2/orders?pageSize=10&status=Cancelled
+Accept: application/json
+
+### 14. Negative: List Orders with Malformed Cursor
+# Expected: 400 Bad Request (RFC 7807 ProblemDetails from MediatR ValidationBehavior)
+GET {{host}}/api/v2/orders?cursor=tampered-invalid-cursor
+Accept: application/json
+
+### ============================================================================
+### EDGE IDEMPOTENCY & VALIDATION (Redis SHA-256 Fingerprinting)
+### ============================================================================
+
+### 15. Idempotency Step A: Initial request with fixed key
+# Expected: 201 Created (change @idemTestKey above if already used within last 24h)
 POST {{host}}/api/v2/orders
 Content-Type: application/json
+Idempotency-Key: {{idemTestKey}}
+
+{
+    "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "street": "Baker Street 221B",
+    "city": "London",
+    "postalCode": "NW1 6XE",
+    "country": "United Kingdom",
+    "currency": "USD",
+    "items": [
+        {
+            "productId": "8fa85f64-5717-4562-b3fc-2c963f66afa1",
+            "quantity": 1,
+            "unitPrice": 50.00
+        }
+    ]
+}
+
+### 16. Idempotency Step B: Exact Replay (Same Key + Same Payload)
+# Expected: 201 Created with identical orderId and header "X-Idempotent-Replayed: true"
+POST {{host}}/api/v2/orders
+Content-Type: application/json
+Idempotency-Key: {{idemTestKey}}
+
+{
+    "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "street": "Baker Street 221B",
+    "city": "London",
+    "postalCode": "NW1 6XE",
+    "country": "United Kingdom",
+    "currency": "USD",
+    "items": [
+        {
+            "productId": "8fa85f64-5717-4562-b3fc-2c963f66afa1",
+            "quantity": 1,
+            "unitPrice": 50.00
+        }
+    ]
+}
+
+### 17. Idempotency Step C: Payload Mismatch (Same Key + DIFFERENT Payload)
+# Expected: 422 Unprocessable Entity (RFC 7807 ProblemDetails: "Idempotency.PayloadMismatch")
+POST {{host}}/api/v2/orders
+Content-Type: application/json
+Idempotency-Key: {{idemTestKey}}
+
+{
+    "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "street": "Different Street 99",
+    "city": "Manchester",
+    "postalCode": "M1 1AE",
+    "country": "United Kingdom",
+    "currency": "USD",
+    "items": [
+        {
+            "productId": "8fa85f64-5717-4562-b3fc-2c963f66afa1",
+            "quantity": 5,
+            "unitPrice": 99.00
+        }
+    ]
+}
+
+### 18. Negative: Create Order with Invalid Payload
+# Expected: 400 Bad Request with RFC 7807 ValidationProblemDetails
+POST {{host}}/api/v2/orders
+Content-Type: application/json
+Idempotency-Key: {{$uuid}}
 
 {
     "customerId": "00000000-0000-0000-0000-000000000000",
@@ -65,14 +219,18 @@ Content-Type: application/json
     "items": []
 }
 
-### 7. Classic Controller (v1): Get Order by ID (Legacy controller)
+### ============================================================================
+### LEGACY CONTROLLER & KUBERNETES HEALTH PROBES
+### ============================================================================
+
+### 19. Classic Controller (v1): Get Order by ID (Legacy)
 GET {{host}}/api/v1/mvc-orders/3fa85f64-5717-4562-b3fc-2c963f66afa6
 Accept: application/json
 
-### 8. Health Check for host (Verifies if host alive)
-# Ожидаем: 200 OK ("Healthy")
+### 20. Kubernetes Liveness Probe (Verifies host process is alive)
+# Expected: 200 OK ("Healthy", empty checks array)
 GET {{host}}/health/live
 
-### 9. Health Check for underlayed services (Verifies db, redis and masstransit)
-# Ожидаем: 200 OK ("Healthy")
+### 21. Kubernetes Readiness Probe (Verifies PostgreSQL, Redis, and MassTransit RabbitMQ bus)
+# Expected: 200 OK ("Healthy" with postgresql, redis, masstransit-bus details)
 GET {{host}}/health/ready

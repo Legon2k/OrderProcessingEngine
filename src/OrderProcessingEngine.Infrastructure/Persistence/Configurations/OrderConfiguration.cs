@@ -22,7 +22,8 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         // Strongly-Typed ID -> Guid
         builder.Property(o => o.Id)
             .HasColumnName("id")
-            .HasConversion(id => id.Value, value => new OrderId(value));
+            .HasConversion(id => id.Value, value => new OrderId(value))
+            .ValueGeneratedNever();
 
         builder.Property(o => o.CustomerId)
             .HasColumnName("customer_id")

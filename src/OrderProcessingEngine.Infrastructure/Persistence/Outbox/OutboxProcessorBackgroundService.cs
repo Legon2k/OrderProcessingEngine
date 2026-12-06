@@ -271,6 +271,27 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
                 break;
             }
 
+            case OrderCancelledDomainEvent cancelledEvent:
+            {
+                var integrationEvent = new OrderCancelledIntegrationEvent(
+                    EventId: message.Id,
+                    OccurredOnUtc: message.OccurredOnUtc,
+                    TraceParent: message.TraceId,
+                    OrderId: cancelledEvent.OrderId.Value,
+                    Reason: cancelledEvent.Reason
+                );
+
+                await publishEndpoint.Publish(integrationEvent, context =>
+                {
+                    if (!string.IsNullOrEmpty(message.TraceId))
+                    {
+                        context.Headers.Set("traceparent", message.TraceId);
+                    }
+                }, cancellationToken);
+
+                break;
+            }
+
             default:
                 _logger.LogDebug("No integration event mapping found for domain event type '{Type}'.", domainEvent.GetType().Name);
                 break;
