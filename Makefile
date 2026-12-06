@@ -81,6 +81,7 @@ db-stats: ## Inspect PostgreSQL counts for orders, outbox (pending/errors), and 
 			(SELECT count(*) FROM orders) AS orders_cnt, \
 			(SELECT count(*) FROM outbox_messages WHERE processed_on_utc IS NULL) AS outbox_pending, \
 			(SELECT count(*) FROM outbox_messages WHERE error IS NOT NULL) AS outbox_errors, \
+			(SELECT count(*) FROM outbox_messages WHERE is_dead_lettered = TRUE) AS outbox_dead_lettered, \
 			(SELECT count(*) FROM inbox_messages) AS inbox_processed;"
 
 redis-keys: ## List all keys currently stored in Redis

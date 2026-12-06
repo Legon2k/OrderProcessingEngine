@@ -79,12 +79,14 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
         {
             await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-            // Fetch up to 100 pending messages safely across concurrent replicas
+            // Fetch only eligible pending messages: not processed, not dead-lettered, and backoff window elapsed
             var messages = await dbContext.OutboxMessages
                 .FromSqlRaw("""
-                    SELECT id, occurred_on_utc, type, content, processed_on_utc, error, "TraceId"
+                    SELECT id, occurred_on_utc, type, content, processed_on_utc, error, "TraceId", retry_count, next_retry_at_utc, is_dead_lettered
                     FROM outbox_messages
                     WHERE processed_on_utc IS NULL
+                      AND is_dead_lettered = FALSE
+                      AND (next_retry_at_utc IS NULL OR next_retry_at_utc <= NOW())
                     ORDER BY occurred_on_utc
                     LIMIT 100
                     FOR UPDATE SKIP LOCKED
@@ -99,9 +101,10 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
 
             _logger.LogInformation("Processing batch of {Count} outbox messages.", processedCount);
 
-            // 1. Deserialize all valid events in the batch first
+            var utcNow = DateTime.UtcNow;
             var deserializedEvents = new List<(OutboxMessage Message, object DomainEvent)>(processedCount);
 
+            // 1. Deserialize events (non-retryable poison pills are dead-lettered immediately)
             foreach (var message in messages)
             {
                 try
@@ -111,31 +114,37 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
 
                     if (eventType is null)
                     {
-                        _logger.LogWarning("Could not resolve event type '{Type}'. Skipping message {Id}.", message.Type, message.Id);
-                        message.Error = $"Type '{message.Type}' could not be resolved.";
-                        message.ProcessedOnUtc = DateTime.UtcNow;
+                        _logger.LogError(
+                            "Dead-lettering outbox message {Id}: event type '{Type}' could not be resolved.",
+                            message.Id, message.Type);
+                        message.MarkAsDeadLetter($"Type '{message.Type}' could not be resolved.");
+                        DiagnosticsConfig.OutboxDeadLetteredCounter.Add(1, new KeyValuePair<string, object?>("reason", "type_not_found"));
                         continue;
                     }
 
                     var domainEvent = JsonSerializer.Deserialize(message.Content, eventType, JsonOptions);
                     if (domainEvent is null)
                     {
-                        _logger.LogWarning("Failed to deserialize outbox message {Id} content.", message.Id);
-                        message.Error = "Deserialization returned null.";
-                        message.ProcessedOnUtc = DateTime.UtcNow;
+                        _logger.LogError(
+                            "Dead-lettering outbox message {Id}: deserialization returned null.",
+                            message.Id);
+                        message.MarkAsDeadLetter("Deserialization returned null.");
+                        DiagnosticsConfig.OutboxDeadLetteredCounter.Add(1, new KeyValuePair<string, object?>("reason", "null_payload"));
                         continue;
                     }
 
                     deserializedEvents.Add((message, domainEvent));
                 }
-                catch (Exception ex)
+                catch (JsonException ex)
                 {
-                    _logger.LogError(ex, "Failed to deserialize outbox message {Id}.", message.Id);
-                    message.Error = ex.ToString();
+                    // Corrupted JSON is non-retryable — dead-letter immediately
+                    _logger.LogError(ex, "Dead-lettering outbox message {Id} due to corrupted JSON.", message.Id);
+                    message.MarkAsDeadLetter(ex.ToString());
+                    DiagnosticsConfig.OutboxDeadLetteredCounter.Add(1, new KeyValuePair<string, object?>("reason", "json_error"));
                 }
             }
 
-            // 2. Batch-preload Orders for all OrderCreatedDomainEvent items (eliminates N+1 queries)
+            // 2. Batch-preload Orders for OrderCreatedDomainEvent (eliminates N+1 queries)
             var createdOrderIds = deserializedEvents
                 .Select(x => x.DomainEvent)
                 .OfType<OrderCreatedDomainEvent>()
@@ -151,7 +160,7 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
                     .ToDictionaryAsync(o => o.Id, cancellationToken)
                 : new Dictionary<OrderId, Order>();
 
-            // 3. Publish integration events to RabbitMQ preserving W3C traceparent
+            // 3. Publish to RabbitMQ with exponential backoff and dead-letter protection on transient failures
             foreach (var (message, domainEvent) in deserializedEvents)
             {
                 try
@@ -165,16 +174,31 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
 
                     activity?.SetTag("outbox.message_id", message.Id);
                     activity?.SetTag("outbox.event_type", message.Type);
+                    activity?.SetTag("outbox.retry_count", message.RetryCount);
 
                     await PublishIntegrationEventAsync(domainEvent, message, ordersById, publisher, cancellationToken);
 
-                    message.ProcessedOnUtc = DateTime.UtcNow;
-                    message.Error = null;
+                    message.MarkAsProcessed(DateTime.UtcNow);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed to publish outbox message {Id} to RabbitMQ.", message.Id);
-                    message.Error = ex.ToString();
+                    var deadLettered = message.RecordFailureAndScheduleRetry(ex.ToString(), utcNow);
+
+                    if (deadLettered)
+                    {
+                        _logger.LogError(
+                            ex,
+                            "Dead-lettering outbox message {Id} after {MaxRetries} failed attempts.",
+                            message.Id, OutboxMessage.MaxRetries);
+                        DiagnosticsConfig.OutboxDeadLetteredCounter.Add(1, new KeyValuePair<string, object?>("reason", "max_retries_exceeded"));
+                    }
+                    else
+                    {
+                        _logger.LogWarning(
+                            ex,
+                            "Failed to publish outbox message {Id} (attempt {RetryCount}/{MaxRetries}). Next retry at {NextRetryAtUtc:O}.",
+                            message.Id, message.RetryCount, OutboxMessage.MaxRetries, message.NextRetryAtUtc);
+                    }
                 }
             }
 

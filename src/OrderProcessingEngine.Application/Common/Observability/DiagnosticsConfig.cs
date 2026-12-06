@@ -7,6 +7,7 @@ public static class DiagnosticsConfig
 {
     public const string ServiceName = "OrderProcessingEngine";
 
+
     // ActivitySource for custom distributed tracing spans
     public static readonly ActivitySource ActivitySource = new(ServiceName);
 
@@ -17,4 +18,9 @@ public static class DiagnosticsConfig
         name: "orders.created",
         unit: "{orders}",
         description: "Total number of successfully created orders");
+
+    public static readonly Counter<long> OutboxDeadLetteredCounter = Meter.CreateCounter<long>(
+        name: "outbox.dead_lettered",
+        unit: "{messages}",
+        description: "Total number of outbox messages moved to dead-letter after exhausting retries or non-retryable errors");
 }

@@ -24,7 +24,6 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
             .HasMaxLength(256)
             .IsRequired();
 
-        // Храним контент в нативном jsonb PostgreSQL
         builder.Property(m => m.Content)
             .HasColumnName("content")
             .HasColumnType("jsonb")
@@ -36,9 +35,22 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
         builder.Property(m => m.Error)
             .HasColumnName("error");
 
-        // Индекс для ускорения выборки необработанных сообщений фоновым воркером
-        builder.HasIndex(m => m.ProcessedOnUtc)
-            .HasFilter("processed_on_utc IS NULL")
-            .HasDatabaseName("ix_outbox_messages_processed_on_utc");
+        builder.Property(m => m.RetryCount)
+            .HasColumnName("retry_count")
+            .HasDefaultValue(0)
+            .IsRequired();
+
+        builder.Property(m => m.NextRetryAtUtc)
+            .HasColumnName("next_retry_at_utc");
+
+        builder.Property(m => m.IsDeadLettered)
+            .HasColumnName("is_dead_lettered")
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        // Partial index excluding both successfully processed and dead-lettered messages
+        builder.HasIndex(m => m.OccurredOnUtc)
+            .HasFilter("processed_on_utc IS NULL AND is_dead_lettered = false")
+            .HasDatabaseName("ix_outbox_messages_unprocessed");
     }
 }
