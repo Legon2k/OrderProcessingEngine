@@ -14,8 +14,8 @@ using Xunit;
 
 namespace OrderProcessingEngine.IntegrationTests;
 
+[Collection(IntegrationTestSuite.Name)]
 public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
-    : IClassFixture<IntegrationTestWebAppFactory>
 {
     private readonly HttpClient _client = factory.CreateClient();
 
