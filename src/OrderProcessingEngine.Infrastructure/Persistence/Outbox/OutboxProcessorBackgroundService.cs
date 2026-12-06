@@ -1,4 +1,3 @@
-using OrderProcessingEngine.Application.Common.Observability;
 using System.Diagnostics;
 using System.Text.Json;
 using MassTransit;
@@ -7,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OrderProcessingEngine.Application.Common.IntegrationEvents;
+using OrderProcessingEngine.Application.Common.Observability;
 using OrderProcessingEngine.Domain.Common;
 using OrderProcessingEngine.Domain.Orders;
 using OrderProcessingEngine.Domain.Orders.Events;
@@ -16,7 +16,9 @@ namespace OrderProcessingEngine.Infrastructure.Persistence.Outbox;
 
 public sealed class OutboxProcessorBackgroundService : BackgroundService
 {
+    private const int BatchSize = 100;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<OutboxProcessorBackgroundService> _logger;
 
@@ -34,51 +36,71 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
 
-        while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken))
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await ProcessOutboxMessagesAsync(stoppingToken);
+                var processedCount = await ProcessOutboxMessagesAsync(stoppingToken);
+
+                // Adaptive drain-loop: if the batch was full, immediately fetch the next batch without sleeping
+                if (processedCount == BatchSize)
+                {
+                    continue;
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Unexpected error occurred while processing outbox messages.");
+            }
+
+            if (!await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                break;
             }
         }
 
         _logger.LogInformation("Outbox Processor Background Service stopped.");
     }
 
-    private async Task ProcessOutboxMessagesAsync(CancellationToken cancellationToken)
+    private async Task<int> ProcessOutboxMessagesAsync(CancellationToken cancellationToken)
     {
         using var scope = _scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var publishEndpoint = scope.ServiceProvider.GetRequiredService<IPublishEndpoint>();
+        var publisher = scope.ServiceProvider.GetRequiredService<IPublishEndpoint>();
 
         var strategy = dbContext.Database.CreateExecutionStrategy();
+        var processedCount = 0;
 
         await strategy.ExecuteAsync(async () =>
         {
             await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-            // Fetch pending messages safely across multiple pod replicas
+            // Fetch up to 100 pending messages safely across concurrent replicas
             var messages = await dbContext.OutboxMessages
                 .FromSqlRaw("""
                     SELECT id, occurred_on_utc, type, content, processed_on_utc, error, "TraceId"
                     FROM outbox_messages
                     WHERE processed_on_utc IS NULL
                     ORDER BY occurred_on_utc
-                    LIMIT 20
+                    LIMIT 100
                     FOR UPDATE SKIP LOCKED
                     """)
                 .ToListAsync(cancellationToken);
 
-            if (messages.Count == 0)
+            processedCount = messages.Count;
+            if (processedCount == 0)
             {
                 return;
             }
 
-            _logger.LogInformation("Found {Count} unprocessed outbox messages to publish to RabbitMQ.", messages.Count);
+            _logger.LogInformation("Processing batch of {Count} outbox messages.", processedCount);
+
+            // 1. Deserialize all valid events in the batch first
+            var deserializedEvents = new List<(OutboxMessage Message, object DomainEvent)>(processedCount);
 
             foreach (var message in messages)
             {
@@ -104,21 +126,47 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
                         continue;
                     }
 
-                    // Reconstruct parent ActivityContext from the W3C traceparent stored in Outbox
+                    deserializedEvents.Add((message, domainEvent));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to deserialize outbox message {Id}.", message.Id);
+                    message.Error = ex.ToString();
+                }
+            }
+
+            // 2. Batch-preload Orders for all OrderCreatedDomainEvent items (eliminates N+1 queries)
+            var createdOrderIds = deserializedEvents
+                .Select(x => x.DomainEvent)
+                .OfType<OrderCreatedDomainEvent>()
+                .Select(e => e.OrderId)
+                .Distinct()
+                .ToList();
+
+            var ordersById = createdOrderIds.Count > 0
+                ? await dbContext.Orders
+                    .AsNoTracking()
+                    .Include(o => o.Items)
+                    .Where(o => createdOrderIds.Contains(o.Id))
+                    .ToDictionaryAsync(o => o.Id, cancellationToken)
+                : new Dictionary<OrderId, Order>();
+
+            // 3. Publish integration events to RabbitMQ preserving W3C traceparent
+            foreach (var (message, domainEvent) in deserializedEvents)
+            {
+                try
+                {
                     ActivityContext.TryParse(message.TraceId, null, out var parentContext);
 
-                    // Start a child span linked to the original HTTP request trace
-                    // MassTransit automatically propagates Activity.Current through RabbitMQ headers
                     using var activity = DiagnosticsConfig.ActivitySource.StartActivity(
-                        name: "Outbox.Publish",
+                        "Outbox.Publish",
                         ActivityKind.Producer,
                         parentContext);
 
                     activity?.SetTag("outbox.message_id", message.Id);
                     activity?.SetTag("outbox.event_type", message.Type);
 
-                    // Map domain event to external Integration Event and publish to RabbitMQ
-                    await PublishIntegrationEventAsync(domainEvent, message, dbContext, publishEndpoint, cancellationToken);
+                    await PublishIntegrationEventAsync(domainEvent, message, ordersById, publisher, cancellationToken);
 
                     message.ProcessedOnUtc = DateTime.UtcNow;
                     message.Error = null;
@@ -133,12 +181,14 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
             await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         });
+
+        return processedCount;
     }
 
     private async Task PublishIntegrationEventAsync(
         object domainEvent,
         OutboxMessage message,
-        ApplicationDbContext dbContext,
+        Dictionary<OrderId, Order> ordersById, // Use concrete Dictionary<,> to satisfy CA1859
         IPublishEndpoint publishEndpoint,
         CancellationToken cancellationToken)
     {
@@ -146,13 +196,7 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
         {
             case OrderCreatedDomainEvent createdEvent:
             {
-                // Fetch full order details including items for downstream integration consumers
-                var order = await dbContext.Orders
-                    .AsNoTracking()
-                    .Include(o => o.Items)
-                    .FirstOrDefaultAsync(o => o.Id == createdEvent.OrderId, cancellationToken);
-
-                if (order is null)
+                if (!ordersById.TryGetValue(createdEvent.OrderId, out var order))
                 {
                     _logger.LogWarning("Order {OrderId} not found while publishing OrderCreatedIntegrationEvent.", createdEvent.OrderId);
                     return;
@@ -171,9 +215,6 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
                         i.Quantity,
                         i.UnitPrice.Amount)).ToList()
                 );
-
-                _logger.LogInformation("Publishing OrderCreatedIntegrationEvent to RabbitMQ (OrderId: {OrderId}, TraceId: {TraceId}).",
-                    order.Id.Value, message.TraceId);
 
                 await publishEndpoint.Publish(integrationEvent, context =>
                 {
@@ -194,9 +235,6 @@ public sealed class OutboxProcessorBackgroundService : BackgroundService
                     TraceParent: message.TraceId,
                     OrderId: paidEvent.OrderId.Value
                 );
-
-                _logger.LogInformation("Publishing OrderPaidIntegrationEvent to RabbitMQ (OrderId: {OrderId}, TraceId: {TraceId}).",
-                    paidEvent.OrderId.Value, message.TraceId);
 
                 await publishEndpoint.Publish(integrationEvent, context =>
                 {
