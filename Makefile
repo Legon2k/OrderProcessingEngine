@@ -10,8 +10,8 @@ POSTGRES_USER ?= postgres
 POSTGRES_DB   ?= order_processing_db
 
 .PHONY: help \
-	infra-up infra-down infra-reset stack-up stack-down ps logs-api \
-	build run test test-unit test-int \
+	infra-up infra-down infra-reset stack-up stack-down api-up api-down \
+	ps logs-api build run test test-unit test-int \
 	db-migrate db-add-migration db-stats redis-keys rmq-queues \
 	health docker-verify load-test load-test-local load-test-bench
 
@@ -37,6 +37,12 @@ stack-up: ## Build Ubuntu Chiseled image and start full stack (API on :8080)
 
 stack-down: ## Stop full stack including API container
 	docker compose --profile full down
+
+api-up: ## Build and start only the Chiseled API container (assumes infra is already running)
+	docker compose --profile full up -d --build --no-deps api
+
+api-down: ## Stop and remove only the Chiseled API container (keeps infra running)
+	docker compose rm -sf api
 
 ps: ## Show status of all Docker Compose services
 	docker compose --profile full ps
