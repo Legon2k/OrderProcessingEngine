@@ -1,0 +1,124 @@
+{
+    "realm": "order-processing",
+    "enabled": true,
+    "sslRequired": "none",
+    "accessTokenLifespan": 3600,
+    "roles": {
+        "realm": [
+            {
+                "name": "Customer",
+                "description": "Standard customer with access only to their own orders"
+            },
+            {
+                "name": "Admin",
+                "description": "Administrator with full access to all orders"
+            }
+        ]
+    },
+    "clients": [
+        {
+            "clientId": "order-processing-api",
+            "name": "Order Processing Engine API",
+            "enabled": true,
+            "protocol": "openid-connect",
+            "publicClient": true,
+            "standardFlowEnabled": true,
+            "directAccessGrantsEnabled": true,
+            "serviceAccountsEnabled": false,
+            "fullScopeAllowed": true,
+            "redirectUris": [
+                "http://localhost:5044/*",
+                "http://localhost:8080/*"
+            ],
+            "webOrigins": [
+                "+"
+            ],
+            "protocolMappers": [
+                {
+                    "name": "flat-realm-roles-mapper",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-usermodel-realm-role-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "multivalued": "true",
+                        "userinfo.token.claim": "true",
+                        "id.token.claim": "true",
+                        "access.token.claim": "true",
+                        "claim.name": "roles",
+                        "jsonType.label": "String"
+                    }
+                },
+                {
+                    "name": "api-audience-mapper",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-audience-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "included.custom.audience": "order-processing-api",
+                        "id.token.claim": "false",
+                        "access.token.claim": "true"
+                    }
+                }
+            ]
+        }
+    ],
+    "users": [
+        {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "username": "alice",
+            "email": "alice@example.com",
+            "firstName": "Alice",
+            "lastName": "Customer",
+            "enabled": true,
+            "emailVerified": true,
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "alice123",
+                    "temporary": false
+                }
+            ],
+            "realmRoles": [
+                "Customer"
+            ]
+        },
+        {
+            "id": "22222222-2222-2222-2222-222222222222",
+            "username": "bob",
+            "email": "bob@example.com",
+            "firstName": "Bob",
+            "lastName": "Customer",
+            "enabled": true,
+            "emailVerified": true,
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "bob123",
+                    "temporary": false
+                }
+            ],
+            "realmRoles": [
+                "Customer"
+            ]
+        },
+        {
+            "id": "99999999-9999-9999-9999-999999999999",
+            "username": "admin",
+            "email": "admin@example.com",
+            "firstName": "System",
+            "lastName": "Administrator",
+            "enabled": true,
+            "emailVerified": true,
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "admin123",
+                    "temporary": false
+                }
+            ],
+            "realmRoles": [
+                "Admin"
+            ]
+        }
+    ]
+}

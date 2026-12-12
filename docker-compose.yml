@@ -60,6 +60,26 @@ services:
             - "${OTLP_GRPC_PORT:-4317}:18889"         # OTLP/gRPC receiver
             - "${OTLP_HTTP_PORT:-4318}:18890"         # OTLP/HTTP receiver
 
+    keycloak:
+        image: quay.io/keycloak/keycloak:26.1
+        container_name: order-processing-keycloak
+        restart: unless-stopped
+        command: start-dev --import-realm
+        environment:
+            KC_BOOTSTRAP_ADMIN_USERNAME: "${KEYCLOAK_ADMIN_USER:-admin}"
+            KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:?Error - KEYCLOAK_ADMIN_PASSWORD must be set in .env}"
+            KC_HEALTH_ENABLED: "true"
+        ports:
+            - "${KEYCLOAK_PORT:-8180}:8080"
+        volumes:
+            - ./deploy/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+        healthcheck:
+            test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '200 OK'"]
+            interval: 10s
+            timeout: 5s
+            retries: 10
+            start_period: 30s
+
     api:
         build:
             context: .
@@ -78,6 +98,13 @@ services:
             RabbitMQ__Port: "5672"
             RabbitMQ__Username: "${RABBITMQ_DEFAULT_USER:-guest}"
             RabbitMQ__Password: "${RABBITMQ_DEFAULT_PASS:?Error - RABBITMQ_DEFAULT_PASS must be set in .env}"
+            # OIDC / JWT Bearer settings inside Docker network
+            Authentication__Authority: "http://localhost:8180/realms/order-processing"
+            Authentication__MetadataAddress: "http://keycloak:8080/realms/order-processing/.well-known/openid-configuration"
+            Authentication__Audience: "order-processing-api"
+            Authentication__RequireHttpsMetadata: "false"
+            Authentication__AdditionalValidIssuers__0: "http://keycloak:8080/realms/order-processing"
+            Authentication__AdditionalValidIssuers__1: "${KEYCLOAK_EXTERNAL_ISSUER:-http://localhost:8180/realms/order-processing}"
             # Internal OTLP/gRPC port of Aspire Dashboard inside Docker network
             OTEL_EXPORTER_OTLP_ENDPOINT: "http://aspire-dashboard:18889"
             # Elevated limits for k6 benchmarking; tune down for strict edge protection
@@ -90,6 +117,8 @@ services:
             rabbitmq:
                 condition: service_healthy
             redis:
+                condition: service_healthy
+            keycloak:
                 condition: service_healthy
             aspire-dashboard:
                 condition: service_started
