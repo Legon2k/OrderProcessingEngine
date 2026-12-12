@@ -37,6 +37,9 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 // --- OpenAPI & Documentation ---
 builder.Services.AddOpenApi();
 
+// --- Auth
+builder.Services.AddApiSecurity(builder.Configuration);
+
 // --- Validation & Endpoint Discovery ---
 var apiAssembly = typeof(Program).Assembly;
 builder.Services.AddValidatorsFromAssembly(apiAssembly);
@@ -89,6 +92,9 @@ if (builder.Environment.IsEnvironment("QA"))
 {
     builder.Configuration.AddUserSecrets<Program>(optional: true);
 }
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.UseRateLimiter(); // Enforces rate limiting policies before endpoint execution
 
