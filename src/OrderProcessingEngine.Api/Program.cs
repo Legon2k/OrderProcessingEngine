@@ -34,9 +34,6 @@ builder.Services.AddProblemDetails(options =>
 });
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
-// --- OpenAPI & Documentation ---
-builder.Services.AddOpenApi();
-
 // --- Auth
 builder.Services.AddApiSecurity(builder.Configuration);
 
@@ -55,9 +52,9 @@ builder.Services.AddControllers();
 
 builder.Services.AddOpenApi(options =>
 {
+    options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
     options.AddDocumentTransformer((document, context, cancellationToken) =>
     {
-        // Explicitly create a HashSet instance for ISet<OpenApiTag>
         document.Tags = new HashSet<OpenApiTag>
         {
             new() { Name = "Orders v1 (MVC Controllers)", Description = "Legacy controller endpoints" },
@@ -84,6 +81,7 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("EnableS
     {
         options.WithTitle("Order Processing Engine API");
         options.WithTheme(ScalarTheme.Moon);
+        options.WithPreferredScheme("Bearer");
     });
 }
 

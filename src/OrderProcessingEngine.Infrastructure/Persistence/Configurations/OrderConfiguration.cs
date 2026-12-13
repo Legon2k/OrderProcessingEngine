@@ -97,5 +97,9 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.HasIndex(nameof(Order.Status), UpdateAuditableEntitiesInterceptor.CreatedAtUtc, nameof(Order.Id))
             .IsDescending(false, true, true)
             .HasDatabaseName("ix_orders_status_created_at_utc_id_desc");
+
+        builder.HasIndex(nameof(Order.CustomerId), UpdateAuditableEntitiesInterceptor.CreatedAtUtc, nameof(Order.Id))
+            .IsDescending(false, true, true)
+            .HasDatabaseName("ix_orders_customer_id_created_at_utc_id_desc");
     }
 }

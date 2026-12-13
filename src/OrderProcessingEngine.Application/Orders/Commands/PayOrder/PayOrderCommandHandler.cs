@@ -13,11 +13,16 @@ public sealed class PayOrderCommandHandler : ICommandHandler<PayOrderCommand>
 {
     private readonly IApplicationDbContext _context;
     private readonly HybridCache _cache;
+    private readonly ICurrentUser _currentUser;
 
-    public PayOrderCommandHandler(IApplicationDbContext context, HybridCache cache)
+    public PayOrderCommandHandler(
+        IApplicationDbContext context,
+        HybridCache cache,
+        ICurrentUser currentUser)
     {
         _context = context;
         _cache = cache;
+        _currentUser = currentUser;
     }
 
     public async Task<Result> Handle(PayOrderCommand request, CancellationToken cancellationToken)
@@ -31,6 +36,13 @@ public sealed class PayOrderCommandHandler : ICommandHandler<PayOrderCommand>
         if (order is null)
         {
             return Result.Failure(Error.NotFound("Order.NotFound", $"Order with ID '{request.OrderId}' was not found."));
+        }
+
+        // Ownership check: only the order owner or an Admin can pay for the order
+        if (!_currentUser.IsAdmin && order.CustomerId.Value != _currentUser.UserId)
+        {
+            return Result.Failure(
+                Error.Forbidden("Order.Forbidden", "You do not have permission to modify this order."));
         }
 
         try

@@ -9,10 +9,14 @@ namespace OrderProcessingEngine.Application.Orders.Queries.GetOrders;
 public sealed class GetOrdersQueryHandler : IQueryHandler<GetOrdersQuery, PagedOrdersResponse>
 {
     private readonly ISqlConnectionFactory _connectionFactory;
+    private readonly ICurrentUser _currentUser;
 
-    public GetOrdersQueryHandler(ISqlConnectionFactory connectionFactory)
+    public GetOrdersQueryHandler(
+        ISqlConnectionFactory connectionFactory,
+        ICurrentUser currentUser)
     {
         _connectionFactory = connectionFactory;
+        _currentUser = currentUser;
     }
 
     public async Task<Result<PagedOrdersResponse>> Handle(
@@ -21,6 +25,19 @@ public sealed class GetOrdersQueryHandler : IQueryHandler<GetOrdersQuery, PagedO
     {
         var conditions = new List<string>();
         var parameters = new DynamicParameters();
+
+        // Enforce tenant isolation on Dapper Read-Side: Customers only see their own orders
+        if (!_currentUser.IsAdmin)
+        {
+            if (_currentUser.UserId is null)
+            {
+                return Result.Failure<PagedOrdersResponse>(
+                    Error.Forbidden("Order.Forbidden", "Authenticated customer identity is required."));
+            }
+
+            conditions.Add("o.customer_id = @CustomerId");
+            parameters.Add("CustomerId", _currentUser.UserId.Value);
+        }
 
         // Normalize status filter to match stored enum string representation
         if (!string.IsNullOrWhiteSpace(request.Status) &&

@@ -12,11 +12,16 @@ public sealed class GetOrderByIdQueryHandler : IQueryHandler<GetOrderByIdQuery, 
 {
     private readonly IApplicationDbContext _context;
     private readonly HybridCache _cache;
+    private readonly ICurrentUser _currentUser;
 
-    public GetOrderByIdQueryHandler(IApplicationDbContext context, HybridCache cache)
+    public GetOrderByIdQueryHandler(
+        IApplicationDbContext context,
+        HybridCache cache,
+        ICurrentUser currentUser)
     {
         _context = context;
         _cache = cache;
+        _currentUser = currentUser;
     }
 
     public async Task<Result<OrderResponse>> Handle(GetOrderByIdQuery request, CancellationToken cancellationToken)
@@ -35,6 +40,13 @@ public sealed class GetOrderByIdQueryHandler : IQueryHandler<GetOrderByIdQuery, 
         {
             return Result.Failure<OrderResponse>(
                 Error.NotFound("Order.NotFound", $"Order with ID '{request.OrderId}' was not found."));
+        }
+
+        // Ownership check runs in nanoseconds after HybridCache lookup
+        if (!_currentUser.IsAdmin && order.CustomerId != _currentUser.UserId)
+        {
+            return Result.Failure<OrderResponse>(
+                Error.Forbidden("Order.Forbidden", "You do not have permission to access this order."));
         }
 
         return Result.Success(order);

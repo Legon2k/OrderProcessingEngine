@@ -1,19 +1,91 @@
 # Use http://localhost:8080 when running the containerized Chiseled stack (`make stack-up`)
 @host = http://localhost:5044
+@keycloak = http://localhost:8180
+
+# Pre-seeded user IDs from deploy/keycloak/realm-export.json
+@aliceId = 11111111-1111-1111-1111-111111111111
+@bobId = 22222222-2222-2222-2222-222222222222
 @idemTestKey = aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
 
 ### ============================================================================
-### ORDER LIFECYCLE (Create -> Add Item -> Read -> Pay -> Cancel)
+### 0. AUTHENTICATION (Keycloak OIDC Tokens)
 ### ============================================================================
 
-### 1. Create Order (v2) - Valid payload with fresh Idempotency-Key
-# Expected: 201 Created, status = "PendingPayment"
+### 0A. Get JWT Token for Alice (Role: Customer)
+POST {{keycloak}}/realms/order-processing/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id=order-processing-api&grant_type=password&username=alice&password=alice123
+
+> {%
+    client.global.set("aliceToken", response.body.access_token);
+%}
+
+### 0B. Get JWT Token for Bob (Role: Customer - used to verify 403 Forbidden on Alice's orders)
+POST {{keycloak}}/realms/order-processing/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id=order-processing-api&grant_type=password&username=bob&password=bob123
+
+> {%
+    client.global.set("bobToken", response.body.access_token);
+%}
+
+### 0C. Get JWT Token for Admin (Role: Admin - full access to all orders)
+POST {{keycloak}}/realms/order-processing/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id=order-processing-api&grant_type=password&username=admin&password=admin123
+
+> {%
+    client.global.set("adminToken", response.body.access_token);
+%}
+
+### ============================================================================
+### 1. SECURITY & AUTHZ CHECKS (401 Unauthorized & 403 Spoofing Protection)
+### ============================================================================
+
+### 1. Negative: Request Without Bearer Token
+# Expected: 401 Unauthorized (RFC 7807 ProblemDetails)
+GET {{host}}/api/v2/orders
+Accept: application/json
+
+### 2. Negative: Alice Tries to Create an Order for Bob (CustomerId Spoofing)
+# Expected: 403 Forbidden (RFC 7807 ProblemDetails: "Customers can only create orders for themselves.")
 POST {{host}}/api/v2/orders
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 Idempotency-Key: {{$uuid}}
 
 {
-    "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "customerId": "{{bobId}}",
+    "street": "Baker Street 221B",
+    "city": "London",
+    "postalCode": "NW1 6XE",
+    "country": "United Kingdom",
+    "currency": "USD",
+    "items": [
+        {
+            "productId": "8fa85f64-5717-4562-b3fc-2c963f66afa1",
+            "quantity": 1,
+            "unitPrice": 50.00
+        }
+    ]
+}
+
+### ============================================================================
+### 2. ORDER LIFECYCLE & RESOURCE-BASED OWNERSHIP (Alice vs Bob vs Admin)
+### ============================================================================
+
+### 3. Alice Creates Her Own Order (v2)
+# Expected: 201 Created, status = "PendingPayment"
+POST {{host}}/api/v2/orders
+Authorization: Bearer {{aliceToken}}
+Content-Type: application/json
+Idempotency-Key: {{$uuid}}
+
+{
+    "customerId": "{{aliceId}}",
     "street": "Baker Street 221B",
     "city": "London",
     "postalCode": "NW1 6XE",
@@ -37,9 +109,10 @@ Idempotency-Key: {{$uuid}}
     client.global.set("orderId", response.body.orderId);
 %}
 
-### 2. Add Item to Pending Order (v2)
+### 4. Alice Adds an Item to Her Pending Order (v2)
 # Expected: 204 No Content (invalidates HybridCache tag and emits OrderItemAddedDomainEvent)
 POST {{host}}/api/v2/orders/{{orderId}}/items
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 Idempotency-Key: {{$uuid}}
 
@@ -50,27 +123,43 @@ Idempotency-Key: {{$uuid}}
     "quantity": 2
 }
 
-### 3. Get Order by ID (v2) - Populates HybridCache L1 + L2 Redis
+### 5. Alice Reads Her Order (Populates HybridCache L1 + L2 Redis)
 # Expected: 200 OK, totalAmount = 249.99, items = 3, status = "PendingPayment"
 GET {{host}}/api/v2/orders/{{orderId}}
+Authorization: Bearer {{aliceToken}}
 Accept: application/json
 
-### 4. Pay Order (v2) - Status transition to Paid
+### 6. Negative (Ownership): Bob Tries to Read Alice's Order
+# Expected: 403 Forbidden (RFC 7807 ProblemDetails)
+GET {{host}}/api/v2/orders/{{orderId}}
+Authorization: Bearer {{bobToken}}
+Accept: application/json
+
+### 7. Negative (Ownership): Bob Tries to Pay Alice's Order
+# Expected: 403 Forbidden (RFC 7807 ProblemDetails)
+POST {{host}}/api/v2/orders/{{orderId}}/pay
+Authorization: Bearer {{bobToken}}
+
+### 8. Alice Pays Her Order (Status transition to Paid)
 # Expected: 204 No Content (emits OrderPaidIntegrationEvent and invalidates cache by tag)
 POST {{host}}/api/v2/orders/{{orderId}}/pay
+Authorization: Bearer {{aliceToken}}
 
-### 5. Get Order by ID (v2) - Verify status changed to Paid (fresh after cache invalidation)
+### 9. Alice Reads Her Order Again (Verify fresh "Paid" status after cache invalidation)
 # Expected: 200 OK, status = "Paid"
 GET {{host}}/api/v2/orders/{{orderId}}
+Authorization: Bearer {{aliceToken}}
 Accept: application/json
 
-### 6. Negative: Pay Order Again (Domain invariant check)
-# Expected: 409 Conflict (RFC 7807 ProblemDetails: "Cannot pay order in status 'Paid'")
+### 10. Negative: Alice Tries to Pay Already Paid Order
+# Expected: 409 Conflict ("Cannot pay order in status 'Paid'")
 POST {{host}}/api/v2/orders/{{orderId}}/pay
+Authorization: Bearer {{aliceToken}}
 
-### 7. Negative: Add Item to Already Paid Order (Domain invariant check)
-# Expected: 409 Conflict (RFC 7807 ProblemDetails: "Order cannot be modified when in status 'Paid'")
+### 11. Negative: Alice Tries to Add Item to Already Paid Order
+# Expected: 409 Conflict ("Order cannot be modified when in status 'Paid'")
 POST {{host}}/api/v2/orders/{{orderId}}/items
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 {
@@ -80,23 +169,26 @@ Content-Type: application/json
     "quantity": 1
 }
 
-### 8. Cancel Order (v2) - Status transition to Cancelled
-# Expected: 204 No Content (emits OrderCancelledIntegrationEvent and invalidates cache by tag)
+### 12. Admin Override: Admin Cancels Alice's Order
+# Expected: 204 No Content (Admin role bypasses customer ownership check)
 POST {{host}}/api/v2/orders/{{orderId}}/cancel
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
-    "reason": "Customer requested cancellation before shipment"
+    "reason": "Cancelled by support administrator at customer request"
 }
 
-### 9. Get Order by ID (v2) - Verify status changed to Cancelled
+### 13. Admin Verifies Status Changed to Cancelled
 # Expected: 200 OK, status = "Cancelled"
 GET {{host}}/api/v2/orders/{{orderId}}
+Authorization: Bearer {{adminToken}}
 Accept: application/json
 
-### 10. Negative: Cancel Order Again (Domain invariant check)
-# Expected: 409 Conflict (RFC 7807 ProblemDetails: "Cannot cancel order in status 'Cancelled'")
+### 14. Negative: Admin Tries to Cancel Already Cancelled Order
+# Expected: 409 Conflict ("Cannot cancel order in status 'Cancelled'")
 POST {{host}}/api/v2/orders/{{orderId}}/cancel
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -104,12 +196,13 @@ Content-Type: application/json
 }
 
 ### ============================================================================
-### KEYSET (CURSOR) PAGINATION (Dapper Read-Side)
+### 3. KEYSET (CURSOR) PAGINATION (Dapper Read-Side + Tenant Isolation)
 ### ============================================================================
 
-### 11. List Orders - Page 1 (Captures Base64Url nextCursor)
-# Expected: 200 OK, up to 2 items ordered by (CreatedAtUtc DESC, Id DESC)
+### 15. Alice Lists Orders - Page 1 (Automatically filtered to ONLY Alice's orders)
+# Expected: 200 OK, only orders with customerId == aliceId
 GET {{host}}/api/v2/orders?pageSize=2
+Authorization: Bearer {{aliceToken}}
 Accept: application/json
 
 > {%
@@ -118,33 +211,37 @@ Accept: application/json
     }
 %}
 
-### 12. List Orders - Page 2 (Using captured nextCursor)
-# Expected: 200 OK, next 2 items without duplicates
+### 16. Alice Lists Orders - Page 2 (Using captured Base64Url nextCursor)
+# Expected: 200 OK, next page without duplicates
 GET {{host}}/api/v2/orders?pageSize=2&cursor={{nextCursor}}
+Authorization: Bearer {{aliceToken}}
 Accept: application/json
 
-### 13. List Orders - Filtered by Status
-# Expected: 200 OK, only Cancelled orders
+### 17. Admin Lists ALL Orders Filtered by Status (Cross-customer visibility)
+# Expected: 200 OK, Cancelled orders across all customers
 GET {{host}}/api/v2/orders?pageSize=10&status=Cancelled
+Authorization: Bearer {{adminToken}}
 Accept: application/json
 
-### 14. Negative: List Orders with Malformed Cursor
+### 18. Negative: Malformed Cursor
 # Expected: 400 Bad Request (RFC 7807 ProblemDetails from MediatR ValidationBehavior)
 GET {{host}}/api/v2/orders?cursor=tampered-invalid-cursor
+Authorization: Bearer {{aliceToken}}
 Accept: application/json
 
 ### ============================================================================
-### EDGE IDEMPOTENCY & VALIDATION (Redis SHA-256 Fingerprinting)
+### 4. EDGE IDEMPOTENCY & VALIDATION (Redis SHA-256 Fingerprinting)
 ### ============================================================================
 
-### 15. Idempotency Step A: Initial request with fixed key
+### 19. Idempotency Step A: Initial request with fixed key (Alice)
 # Expected: 201 Created (change @idemTestKey above if already used within last 24h)
 POST {{host}}/api/v2/orders
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 Idempotency-Key: {{idemTestKey}}
 
 {
-    "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "customerId": "{{aliceId}}",
     "street": "Baker Street 221B",
     "city": "London",
     "postalCode": "NW1 6XE",
@@ -159,14 +256,15 @@ Idempotency-Key: {{idemTestKey}}
     ]
 }
 
-### 16. Idempotency Step B: Exact Replay (Same Key + Same Payload)
+### 20. Idempotency Step B: Exact Replay (Same User + Same Key + Same Payload)
 # Expected: 201 Created with identical orderId and header "X-Idempotent-Replayed: true"
 POST {{host}}/api/v2/orders
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 Idempotency-Key: {{idemTestKey}}
 
 {
-    "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "customerId": "{{aliceId}}",
     "street": "Baker Street 221B",
     "city": "London",
     "postalCode": "NW1 6XE",
@@ -181,14 +279,15 @@ Idempotency-Key: {{idemTestKey}}
     ]
 }
 
-### 17. Idempotency Step C: Payload Mismatch (Same Key + DIFFERENT Payload)
+### 21. Idempotency Step C: Payload Mismatch (Same User + Same Key + DIFFERENT Payload)
 # Expected: 422 Unprocessable Entity (RFC 7807 ProblemDetails: "Idempotency.PayloadMismatch")
 POST {{host}}/api/v2/orders
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 Idempotency-Key: {{idemTestKey}}
 
 {
-    "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "customerId": "{{aliceId}}",
     "street": "Different Street 99",
     "city": "Manchester",
     "postalCode": "M1 1AE",
@@ -203,9 +302,10 @@ Idempotency-Key: {{idemTestKey}}
     ]
 }
 
-### 18. Negative: Create Order with Invalid Payload
+### 22. Negative: Invalid Payload (FluentValidation)
 # Expected: 400 Bad Request with RFC 7807 ValidationProblemDetails
 POST {{host}}/api/v2/orders
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 Idempotency-Key: {{$uuid}}
 
@@ -220,17 +320,17 @@ Idempotency-Key: {{$uuid}}
 }
 
 ### ============================================================================
-### LEGACY CONTROLLER & KUBERNETES HEALTH PROBES
+### 5. PUBLIC ENDPOINTS (Legacy Controller & Kubernetes Health Probes)
 ### ============================================================================
 
-### 19. Classic Controller (v1): Get Order by ID (Legacy)
+### 23. Classic Controller (v1): Get Order by ID (Legacy, Public)
 GET {{host}}/api/v1/mvc-orders/3fa85f64-5717-4562-b3fc-2c963f66afa6
 Accept: application/json
 
-### 20. Kubernetes Liveness Probe (Verifies host process is alive)
+### 24. Kubernetes Liveness Probe (Public - Verifies host process is alive)
 # Expected: 200 OK ("Healthy", empty checks array)
 GET {{host}}/health/live
 
-### 21. Kubernetes Readiness Probe (Verifies PostgreSQL, Redis, and MassTransit RabbitMQ bus)
+### 25. Kubernetes Readiness Probe (Public - Verifies PostgreSQL, Redis, and MassTransit bus)
 # Expected: 200 OK ("Healthy" with postgresql, redis, masstransit-bus details)
 GET {{host}}/health/ready

@@ -17,7 +17,7 @@ namespace OrderProcessingEngine.IntegrationTests;
 [Collection(IntegrationTestSuite.Name)]
 public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
 {
-    private readonly HttpClient _client = factory.CreateClient();
+    private readonly HttpClient _client = factory.CreateAdminClient();
 
     [Fact]
     public async Task OrderLifecycle_EndToEnd_ShouldPersist_PublishToRabbitMq_ConsumeInbox_AndInvalidateCache()

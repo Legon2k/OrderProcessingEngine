@@ -40,6 +40,7 @@ public sealed class AddOrderItemEndpoint : IEndpoint
             .WithIdempotency<AddOrderItemRequest>(isRequired: false)
             .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
             .Produces(StatusCodes.Status204NoContent)
+            .RequireAuthorization(AuthenticationExtensions.CustomerOrAdminPolicy)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)

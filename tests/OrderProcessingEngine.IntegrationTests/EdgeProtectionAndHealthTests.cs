@@ -5,13 +5,14 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using OrderProcessingEngine.Api.Endpoints.Orders;
 using OrderProcessingEngine.Application.Common.Interfaces;
+using OrderProcessingEngine.Application.Common.Security;
 
 namespace OrderProcessingEngine.IntegrationTests;
 
 [Collection(IntegrationTestSuite.Name)]
 public sealed class EdgeProtectionAndHealthTests(IntegrationTestWebAppFactory factory)
 {
-    private readonly HttpClient _client = factory.CreateClient();
+    private readonly HttpClient _client = factory.CreateAdminClient();
 
     [Fact]
     public async Task CreateOrderV2_WithoutIdempotencyKey_ShouldReturn400ProblemDetails()
@@ -32,7 +33,7 @@ public sealed class EdgeProtectionAndHealthTests(IntegrationTestWebAppFactory fa
     {
         // Arrange: Deterministically acquire an InFlight lock directly in Redis
         var idempotencyKey = Guid.NewGuid().ToString();
-        var scopedKey = $"POST:/api/v2/orders:{idempotencyKey}";
+        var scopedKey = $"{IntegrationTestWebAppFactory.DefaultAdminId}:POST:/api/v2/orders:{idempotencyKey}";
 
         var store = factory.Services.GetRequiredService<IIdempotencyStore>();
         var acquire = await store.TryAcquireAsync(scopedKey, requestHash: null, TimeSpan.FromMinutes(1));
@@ -72,6 +73,10 @@ public sealed class EdgeProtectionAndHealthTests(IntegrationTestWebAppFactory fa
         });
 
         using var strictClient = strictFactory.CreateClient();
+
+        var adminToken = TestJwtTokenGenerator.GenerateToken(IntegrationTestWebAppFactory.DefaultAdminId, "test-admin", AppRoles.Admin);
+
+        strictClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminToken);
 
         // Act: First 2 requests consume the bucket; 3rd must be rejected
         var res1 = await strictClient.GetAsync("/api/v2/orders?pageSize=1");

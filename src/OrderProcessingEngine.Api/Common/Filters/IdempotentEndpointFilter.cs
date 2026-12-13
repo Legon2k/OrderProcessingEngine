@@ -65,7 +65,9 @@ public sealed class IdempotentEndpointFilter : IEndpointFilter
                 detail: $"Header '{IdempotencyKeyHeader}' must not exceed 128 characters.");
         }
 
-        var scopedKey = $"{httpContext.Request.Method}:{httpContext.Request.Path.Value?.ToLowerInvariant()}:{idempotencyKey}";
+        // Scope key by authenticated user subject + HTTP method + path to prevent cross-user replay
+        var userScope = httpContext.User.FindFirst("sub")?.Value ?? "anonymous";
+        var scopedKey = $"{userScope}:{httpContext.Request.Method}:{httpContext.Request.Path.Value?.ToLowerInvariant()}:{idempotencyKey}";
 
         // 2. Compute canonical SHA-256 fingerprint of the bound request DTO (if configured)
         var requestHash = ComputeRequestHash(context);

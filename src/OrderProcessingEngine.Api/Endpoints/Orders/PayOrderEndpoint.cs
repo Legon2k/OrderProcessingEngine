@@ -26,6 +26,7 @@ public sealed class PayOrderEndpoint : IEndpoint
             .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
             .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .Produces(StatusCodes.Status204NoContent)
+            .RequireAuthorization(AuthenticationExtensions.CustomerOrAdminPolicy)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);

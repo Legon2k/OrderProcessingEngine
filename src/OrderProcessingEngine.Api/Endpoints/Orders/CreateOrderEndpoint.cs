@@ -70,6 +70,7 @@ public sealed class CreateOrderEndpoint : IEndpoint
         .WithSummary("Creates a new order")
         .WithTags("Orders v2 (Minimal API)")
         .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
+        .RequireAuthorization(AuthenticationExtensions.CustomerOrAdminPolicy)
         .ProducesProblem(StatusCodes.Status429TooManyRequests)
         .WithRequestValidation<CreateOrderRequest>()
         .WithIdempotency<CreateOrderRequest>() // Enables SHA-256 request payload fingerprinting

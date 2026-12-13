@@ -12,16 +12,33 @@ namespace OrderProcessingEngine.Application.Orders.Commands.CreateOrder;
 public sealed class CreateOrderCommandHandler : ICommandHandler<CreateOrderCommand, OrderId>
 {
     private readonly IApplicationDbContext _context;
+    private readonly ICurrentUser _currentUser;
 
-    public CreateOrderCommandHandler(IApplicationDbContext context)
+    public CreateOrderCommandHandler(
+        IApplicationDbContext context,
+        ICurrentUser currentUser)
     {
         _context = context;
+        _currentUser = currentUser;
     }
 
     public async Task<Result<OrderId>> Handle(
         CreateOrderCommand request,
         CancellationToken cancellationToken)
     {
+        // Enforce ownership: non-admin customers can only create orders for their own CustomerId
+        if (!_currentUser.IsAuthenticated)
+        {
+            return Result.Failure<OrderId>(
+                Error.Forbidden("Order.Forbidden", "Authenticated user context is required."));
+        }
+
+        if (!_currentUser.IsAdmin && _currentUser.UserId != request.CustomerId)
+        {
+            return Result.Failure<OrderId>(
+                Error.Forbidden("Order.Forbidden", "Customers can only create orders for themselves."));
+        }
+
         try
         {
             var currency = Currency.FromCode(request.Currency);

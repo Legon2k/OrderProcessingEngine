@@ -14,7 +14,7 @@ namespace OrderProcessingEngine.IntegrationTests;
 [Collection(IntegrationTestSuite.Name)]
 public sealed class OrderMutationsTests(IntegrationTestWebAppFactory factory)
 {
-    private readonly HttpClient _client = factory.CreateClient();
+    private readonly HttpClient _client = factory.CreateAdminClient();
 
     [Fact]
     public async Task AddOrderItemV2_WhenPending_ShouldAddItem_InvalidateCache_AndRejectAfterPaid()

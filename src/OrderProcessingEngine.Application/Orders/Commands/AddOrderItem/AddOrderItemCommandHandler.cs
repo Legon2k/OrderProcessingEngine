@@ -12,13 +12,18 @@ namespace OrderProcessingEngine.Application.Orders.Commands.AddOrderItem;
 
 public sealed class AddOrderItemCommandHandler : ICommandHandler<AddOrderItemCommand>
 {
+    private readonly ICurrentUser _currentUser;
     private readonly IApplicationDbContext _context;
     private readonly HybridCache _cache;
 
-    public AddOrderItemCommandHandler(IApplicationDbContext context, HybridCache cache)
+    public AddOrderItemCommandHandler(
+            IApplicationDbContext context,
+            HybridCache cache,
+            ICurrentUser currentUser)
     {
         _context = context;
         _cache = cache;
+        _currentUser = currentUser;
     }
 
     public async Task<Result> Handle(AddOrderItemCommand request, CancellationToken cancellationToken)
@@ -32,6 +37,13 @@ public sealed class AddOrderItemCommandHandler : ICommandHandler<AddOrderItemCom
         if (order is null)
         {
             return Result.Failure(Error.NotFound("Order.NotFound", $"Order with ID '{request.OrderId}' was not found."));
+        }
+
+        // Ownership check: only the order owner or an Admin can add items to the order
+        if (!_currentUser.IsAdmin && order.CustomerId.Value != _currentUser.UserId)
+        {
+            return Result.Failure(
+                Error.Forbidden("Order.Forbidden", "You do not have permission to modify this order."));
         }
 
         try

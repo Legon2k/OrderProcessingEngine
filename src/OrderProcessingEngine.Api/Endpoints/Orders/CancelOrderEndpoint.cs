@@ -29,6 +29,7 @@ public sealed class CancelOrderEndpoint : IEndpoint
             .WithTags("Orders v2 (Minimal API)")
             .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
             .Produces(StatusCodes.Status204NoContent)
+            .RequireAuthorization(AuthenticationExtensions.CustomerOrAdminPolicy)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)

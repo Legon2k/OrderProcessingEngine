@@ -134,6 +134,10 @@ namespace OrderProcessingEngine.Infrastructure.Persistence.Migrations
                         .IsDescending()
                         .HasDatabaseName("ix_orders_created_at_utc_id_desc");
 
+                    b.HasIndex("CustomerId", "CreatedAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("ix_orders_customer_id_created_at_utc_id_desc");
+
                     b.HasIndex("Status", "CreatedAtUtc", "Id")
                         .IsDescending(false, true, true)
                         .HasDatabaseName("ix_orders_status_created_at_utc_id_desc");

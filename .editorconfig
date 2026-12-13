@@ -33,6 +33,9 @@ csharp_style_prefer_primary_constructors = true:suggestion
 # Disable LoggerMessage delegate requirement (allows direct logger.Log* calls)
 dotnet_diagnostic.CA1848.severity = none
 
+# CS8625: Cannot convert null literal to non-nullable reference type.
+dotnet_diagnostic.CS8625.severity = none
+
 # Suppress analyzer rules triggered by EF Core scaffolded migration code
 [**/Migrations/*.cs]
 dotnet_diagnostic.CA1825.severity = none

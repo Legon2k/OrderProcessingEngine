@@ -27,6 +27,7 @@ public sealed class GetOrdersEndpoint : IEndpoint
             .WithTags("Orders v2 (Minimal API)")
             .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
             .Produces<PagedOrdersResponse>(StatusCodes.Status200OK)
+            .RequireAuthorization(AuthenticationExtensions.CustomerOrAdminPolicy)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
     }

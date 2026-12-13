@@ -7,7 +7,8 @@ public enum ErrorType
     Failure = 1,
     Validation = 2,
     NotFound = 3,
-    Conflict = 4
+    Conflict = 4,
+    Forbidden = 5
 }
 
 [SuppressMessage("Naming", "CA1716:Identifiers should not match keywords",
@@ -21,4 +22,5 @@ public readonly record struct Error(string Code, string Description, ErrorType T
     public static Error Validation(string code, string description) => new(code, description, ErrorType.Validation);
     public static Error NotFound(string code, string description) => new(code, description, ErrorType.NotFound);
     public static Error Conflict(string code, string description) => new(code, description, ErrorType.Conflict);
+    public static Error Forbidden(string code, string description) => new(code, description, ErrorType.Forbidden);
 }
