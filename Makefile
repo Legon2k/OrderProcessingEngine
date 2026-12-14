@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-# Configurable variables (can be overridden via CLI, e.g. `make health API_URL=http://localhost:5044`)
+# Configurable variables (override via CLI, e.g. `make health API_URL=http://localhost:5044`)
 SLN           ?= OrderProcessingEngine.slnx
 API_PROJ      ?= src/OrderProcessingEngine.Api
 INFRA_PROJ    ?= src/OrderProcessingEngine.Infrastructure
@@ -9,20 +9,31 @@ DOCKER_NET    ?= orderprocessingengine_default
 POSTGRES_USER ?= postgres
 POSTGRES_DB   ?= order_processing_db
 
+# Cross-platform shell helpers (Windows cmd.exe vs Linux/macOS sh)
+ifeq ($(OS),Windows_NT)
+	WAIT_READY = powershell -NoProfile -Command "while ($$true) { try { Invoke-RestMethod http://localhost:8080/health/ready -ErrorAction Stop | Out-Null; break } catch { Start-Sleep -Seconds 1 } }"
+	CHECK_NAME = if "$(NAME)"=="" (echo Error: NAME is required. Usage: make db-add-migration NAME=MyMigration && exit 1)
+	HELP_CMD   = powershell -NoProfile -Command "Get-Content '$(firstword $(MAKEFILE_LIST))' | ForEach-Object { if ($$_ -match '^##@ (.+)') { Write-Host ''; Write-Host $$Matches[1] -ForegroundColor White } elseif ($$_ -match '^([a-zA-Z0-9_-]+):.*?## (.+)') { Write-Host ('  {0,-20} {1}' -f $$Matches[1], $$Matches[2]) -ForegroundColor Cyan } }"
+	K6_LOCAL   = docker run --rm -i -v "$(CURDIR)/loadtests:/scripts" grafana/k6 run -e BASE_URL=http://host.docker.internal:5044 -e KEYCLOAK_URL=http://host.docker.internal:8180 /scripts/orders-load-test.js
+else
+	WAIT_READY = until curl -sf http://localhost:8080/health/ready > /dev/null; do sleep 1; done
+	CHECK_NAME = test -n "$(NAME)" || (echo "Error: NAME is required. Usage: make db-add-migration NAME=MyMigration" && exit 1)
+	HELP_CMD   = awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
+	K6_LOCAL   = docker run --rm -i --network host -v "$(CURDIR)/loadtests:/scripts" grafana/k6 run -e BASE_URL=http://localhost:5044 -e KEYCLOAK_URL=http://localhost:8180 /scripts/orders-load-test.js
+endif
+
 .PHONY: help \
-	infra-up infra-down infra-reset stack-up stack-down api-up api-down \
-	ps logs-api build run test test-unit test-int \
+	infra-up infra-down infra-reset stack-up stack-down api-up api-down ps logs-api \
+	build run test test-unit test-int \
 	db-migrate db-add-migration db-stats redis-keys rmq-queues \
 	health docker-verify load-test load-test-local load-test-bench
 
 help: ## Show available commands
-	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} \
-		/^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } \
-		/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
+	@$(HELP_CMD)
 
 ##@ Infrastructure & Docker
 
-infra-up: ## Start dev infrastructure only (PostgreSQL, RabbitMQ, Redis, Aspire)
+infra-up: ## Start dev infrastructure only (PostgreSQL, RabbitMQ, Redis, Keycloak, Aspire)
 	docker compose up -d
 
 infra-down: ## Stop dev infrastructure containers
@@ -38,7 +49,7 @@ stack-up: ## Build Ubuntu Chiseled image and start full stack (API on :8080)
 stack-down: ## Stop full stack including API container
 	docker compose --profile full down
 
-api-up: ## Build and start only the Chiseled API container (assumes infra is already running)
+api-up: ## Build and start only the Chiseled API container (assumes infra is running)
 	docker compose --profile full up -d --build --no-deps api
 
 api-down: ## Stop and remove only the Chiseled API container (keeps infra running)
@@ -75,20 +86,11 @@ db-migrate: ## Apply pending EF Core migrations to PostgreSQL
 	dotnet ef database update --project $(INFRA_PROJ) --startup-project $(API_PROJ)
 
 db-add-migration: ## Create a new EF Core migration (usage: make db-add-migration NAME=MyMigration)
-	@test -n "$(NAME)" || (echo "Error: NAME is required. Usage: make db-add-migration NAME=MyMigration" && exit 1)
-	dotnet ef migrations add $(NAME) \
-		--project $(INFRA_PROJ) \
-		--startup-project $(API_PROJ) \
-		--output-dir Persistence/Migrations
+	@$(CHECK_NAME)
+	dotnet ef migrations add $(NAME) --project $(INFRA_PROJ) --startup-project $(API_PROJ) --output-dir Persistence/Migrations
 
-db-stats: ## Inspect PostgreSQL counts for orders, outbox (pending/errors), and inbox
-	docker exec -i order-processing-postgres psql -U $(POSTGRES_USER) -d $(POSTGRES_DB) -c "\
-		SELECT \
-			(SELECT count(*) FROM orders) AS orders_cnt, \
-			(SELECT count(*) FROM outbox_messages WHERE processed_on_utc IS NULL) AS outbox_pending, \
-			(SELECT count(*) FROM outbox_messages WHERE error IS NOT NULL) AS outbox_errors, \
-			(SELECT count(*) FROM outbox_messages WHERE is_dead_lettered = TRUE) AS outbox_dead_lettered, \
-			(SELECT count(*) FROM inbox_messages) AS inbox_processed;"
+db-stats: ## Inspect PostgreSQL counts for orders, outbox (pending/dead-lettered), and inbox
+	docker exec -i order-processing-postgres psql -U $(POSTGRES_USER) -d $(POSTGRES_DB) -c "SELECT (SELECT count(*) FROM orders) AS orders_cnt, (SELECT count(*) FROM outbox_messages WHERE processed_on_utc IS NULL AND is_dead_lettered = FALSE) AS outbox_pending, (SELECT count(*) FROM outbox_messages WHERE is_dead_lettered = TRUE) AS outbox_dead_lettered, (SELECT count(*) FROM inbox_messages) AS inbox_processed;"
 
 redis-keys: ## List all keys currently stored in Redis
 	docker exec -i order-processing-redis redis-cli keys "*"
@@ -99,34 +101,32 @@ rmq-queues: ## List RabbitMQ queues and message counts
 ##@ Verification & Load Testing (k6)
 
 health: ## Check Kubernetes Liveness and Readiness probes (override with API_URL=...)
-	@echo "--- Liveness ($(API_URL)/health/live) ---"
-	@curl -s $(API_URL)/health/live && echo ""
-	@echo "--- Readiness ($(API_URL)/health/ready) ---"
-	@curl -s $(API_URL)/health/ready && echo ""
+	@echo --- Liveness ($(API_URL)/health/live) ---
+	@curl -s $(API_URL)/health/live
+	@echo.
+	@echo --- Readiness ($(API_URL)/health/ready) ---
+	@curl -s $(API_URL)/health/ready
+	@echo.
 
 docker-verify: ## Verify Chiseled image size, non-root UID (1654), and zero-shell hardening
-	@echo "--- Image Size ---"
-	@docker images | grep -i orderprocessingengine || true
-	@echo "--- Runtime User UID (expected: 1654) ---"
-	@docker inspect --format='User UID: {{.Config.User}}' order-processing-api
-	@echo "--- Shell Hardening Check (expected to fail) ---"
-	@docker exec order-processing-api /bin/sh -c "echo BREACH" 2>&1 || echo "OK: No shell present in Chiseled container"
+	@echo --- Image Size ---
+	@docker images orderprocessingengine-api
+	@echo --- Runtime User UID (expected: 1654) ---
+	@docker inspect --format="User UID: {{.Config.User}}" order-processing-api
+	@echo --- Shell Hardening Check (expected to fail) ---
+	@docker exec order-processing-api /bin/sh -c "echo BREACH" 2>&1 || echo OK: No shell present in Chiseled container
 
-load-test: ## Run k6 load test against containerized API via Compose network (no host NAT overhead)
-	docker run --rm -i \
-		--network $(DOCKER_NET) \
-		-v "$(CURDIR)/loadtests:/scripts" \
-		grafana/k6 run -e BASE_URL=http://api:8080 /scripts/orders-load-test.js
+load-test: ## Run JWT-authenticated k6 load test against containerized API via Compose network
+	docker run --rm -i --network $(DOCKER_NET) -v "$(CURDIR)/loadtests:/scripts" grafana/k6 run -e BASE_URL=http://api:8080 -e KEYCLOAK_URL=http://keycloak:8080 /scripts/orders-load-test.js
 
-load-test-local: ## Run k6 load test against local dotnet run (port 5044, Linux host network)
-	docker run --rm -i \
-		--network host \
-		-v "$(CURDIR)/loadtests:/scripts" \
-		grafana/k6 run -e BASE_URL=http://localhost:5044 /scripts/orders-load-test.js
+load-test-local: ## Run JWT-authenticated k6 load test against local dotnet run (port 5044)
+	$(K6_LOCAL)
 
+load-test-bench: export RATE_LIMIT_TOKEN_LIMIT=50000
+load-test-bench: export RATE_LIMIT_TOKENS_PER_PERIOD=50000
 load-test-bench: ## Rebuild API with elevated rate limits, wait for /health/ready, and run k6
-	RATE_LIMIT_TOKEN_LIMIT=50000 RATE_LIMIT_TOKENS_PER_PERIOD=50000 docker compose --profile full up -d --build api
-	@echo "Waiting for API readiness at http://localhost:8080/health/ready ..."
-	@until curl -sf http://localhost:8080/health/ready > /dev/null; do sleep 1; done
-	@echo "API is ready! Launching k6 benchmark..."
+	docker compose --profile full up -d --build api
+	@echo Waiting for API readiness at http://localhost:8080/health/ready ...
+	@$(WAIT_READY)
+	@echo API is ready. Launching k6 benchmark...
 	$(MAKE) load-test
