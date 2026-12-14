@@ -1,16 +1,18 @@
 # OrderProcessingEngine
 
-Production-ready, event-driven distributed order processing engine built with Clean Architecture, Domain-Driven Design (DDD), CQRS (EF Core Write + Dapper Read), Transactional Outbox/Inbox, HybridCache, OpenTelemetry, and .NET 10.
+Production-ready, event-driven distributed order processing engine built with Clean Architecture, Domain-Driven Design (DDD), CQRS (EF Core Write + Dapper Read), OIDC/JWT Security (Keycloak + RBAC), Transactional Outbox/Inbox, HybridCache, OpenTelemetry, and .NET 10.
 
 ---
 
 ## Architecture Overview
 
-The solution enforces strict Clean Architecture boundaries, isolating domain invariants and CQRS use cases from distributed infrastructure and transport details.
+The solution enforces strict Clean Architecture boundaries, isolating domain invariants and CQRS use cases from distributed infrastructure, identity providers, and transport details.
 
 ```mermaid
 graph TD
-    Client[Client / k6] -->|Rate Limiter & Idempotency-Key| API[OrderProcessingEngine.Api]
+    Client[Client / k6] -->|JWT Bearer, Rate Limiter & Idempotency-Key| API[OrderProcessingEngine.Api]
+    Client -.->|OIDC Token| KC[Keycloak 26]
+    API -.->|JWKS Validation| KC
     API --> App[OrderProcessingEngine.Application]
     App --> Domain[OrderProcessingEngine.Domain]
     API --> Infra[OrderProcessingEngine.Infrastructure]
@@ -34,6 +36,11 @@ graph TD
 
 ### Key Architectural Highlights
 
+* **Authentication & Authorization (Keycloak 26 + JWT Bearer + RBAC):**
+  * Auto-imported Keycloak realm (`deploy/keycloak/realm-export.json`) with pre-seeded `Customer` / `Admin` roles, custom protocol mappers (flat `roles` claim & `order-processing-api` audience), and dev users (`alice`, `bob`, `admin`).
+  * `Microsoft.AspNetCore.Authentication.JwtBearer` with `MapInboundClaims = false`, strict issuer/audience/signature validation, and RFC 7807 `ProblemDetails` on `401 Unauthorized` and `403 Forbidden`.
+  * Clean `ICurrentUser` abstraction (`HttpContextCurrentUser`) enforcing **Resource-Based Ownership** across all order commands & queries: `Customer` can only create, read, pay, and cancel their own orders (automatic `o.customer_id = @CustomerId` isolation in Dapper Read-Side), while `Admin` has full access.
+  * Scalar UI Bearer authentication (`BearerSecuritySchemeTransformer` for `.NET 10` `Microsoft.OpenApi` v2) and a 25-scenario `OrderProcessingEngine.Api.http` collection.
 * **Rich Domain Model (DDD):**
   * `Order` aggregate root with private setters, backing fields, and strict business invariants (`Create`, `AddItem`, `RemoveItem`, `MarkAsPaid`, `Cancel`).
   * Strongly-typed IDs (`OrderId`, `CustomerId`, `OrderItemId`, `ProductId`) via `readonly record struct` with native `IParsable<T>` route binding.
@@ -42,16 +49,16 @@ graph TD
 * **CQRS & Application Pipeline (MediatR):**
   * Explicit command/query separation (`ICommand<T>`, `IQuery<T>`) returning type-safe `Result<T>` / `Error` (zero exceptions for business flow control).
   * **Write-Side (EF Core 10):** Fluent API mappings (`IEntityTypeConfiguration<T>`), `.ValueGeneratedNever()` client-generated keys, `.ComplexProperty(...)` Value Objects, Shadow Property auditing (`created_at_utc`, `updated_at_utc`), and Optimistic Concurrency Control (OCC) via PostgreSQL `xmin` (`.IsRowVersion()`).
-  * **Read-Side (Dapper + Npgsql):** `GetOrdersQuery` implements Keyset (Cursor) Pagination over shared `NpgsqlDataSource` (`ISqlConnectionFactory`) using PostgreSQL tuple comparison `(created_at_utc, id) < (@CursorCreatedAtUtc, @CursorId)`, `CTE + LEFT JOIN LATERAL` aggregation, composite B-Tree indexes, and URL-safe `Base64Url` cursors.
+  * **Read-Side (Dapper + Npgsql):** `GetOrdersQuery` implements Keyset (Cursor) Pagination over shared `NpgsqlDataSource` (`ISqlConnectionFactory`) using PostgreSQL tuple comparison `(created_at_utc, id) < (@CursorCreatedAtUtc, @CursorId)`, `CTE + LEFT JOIN LATERAL` aggregation, composite B-Tree indexes (including `(customer_id, created_at_utc DESC, id DESC)`), and URL-safe `Base64Url` cursors.
   * Open Pipeline Behaviors: `LoggingBehavior` (execution timing & slow-request warnings >500ms) and `ValidationBehavior` (automatic FluentValidation returning `Result.Failure`).
 * **API Edge Protection (Idempotency & Rate Limiting):**
-  * **Idempotency-Key Filter:** `IdempotentEndpointFilter` backed by `RedisIdempotencyStore` uses atomic Redis `SET NX EX` (`InFlight` -> `409 Conflict`, `Completed` -> cached `201 Created` replay with `X-Idempotent-Replayed: true`) and **canonical SHA-256 request payload fingerprinting** (`422 Unprocessable Entity` if a key is reused with a different payload), sharing a single `IConnectionMultiplexer` pool with `HybridCache`.
+  * **Idempotency-Key Filter:** `IdempotentEndpointFilter` backed by `RedisIdempotencyStore` uses user-scoped keys (`{sub}:{METHOD}:{path}:{key}`), atomic Redis `SET NX EX` (`InFlight` -> `409 Conflict`, `Completed` -> cached `201 Created` replay with `X-Idempotent-Replayed: true`), and **canonical SHA-256 request payload fingerprinting** (`422 Unprocessable Entity` on payload mismatch), sharing a single `IConnectionMultiplexer` pool with `HybridCache`.
   * **Rate Limiting:** Partitioned per-IP `TokenBucketRateLimiter` (`Microsoft.AspNetCore.RateLimiting`) returning RFC 7807 `429 Too Many Requests` with `Retry-After` headers via `IProblemDetailsService`.
 * **Transactional Outbox, Dead-Letter & Idempotent Inbox (MassTransit + RabbitMQ):**
   * **Outbox Persistence:** `ConvertDomainEventsToOutboxMessagesInterceptor` atomically saves domain events into `outbox_messages` (`jsonb`) within the aggregate transaction, eliminating Dual-Write.
   * **Adaptive Outbox Worker:** `OutboxProcessorBackgroundService` polls batches of 100 using `FOR UPDATE SKIP LOCKED` over a PostgreSQL partial index (`WHERE processed_on_utc IS NULL AND is_dead_lettered = false`), bulk-preloads orders (zero N+1), runs a zero-sleep adaptive drain-loop under load, and applies **Exponential Backoff with cryptographic jitter** (`5s -> 10s -> 20s -> 40s`) plus **Dead-Lettering** after 5 failed attempts or on non-retryable poison pills.
   * **Idempotent Consumer (Inbox):** `OrderCreatedIntegrationEventConsumer` guarantees exactly-once business logic over at-least-once broker delivery by atomically recording `EventId` in `inbox_messages` and gracefully handling concurrent TOCTOU races (`PostgreSQL 23505 UniqueViolation`).
-  * **Table Retention Purge:** `MessageRetentionBackgroundService` periodically deletes expired processed `outbox_messages` and `inbox_messages` in bounded batches (`LIMIT 5000`) while strictly preserving dead-lettered records for incident investigation.
+  * **Table Retention Purge:** `MessageRetentionBackgroundService` periodically deletes expired processed `outbox_messages` and `inbox_messages` in bounded batches (`LIMIT 5000`) while strictly preserving dead-lettered records.
 * **Two-Tier Caching (HybridCache + Redis 7):**
   * L1 In-Memory + L2 Distributed Redis caching with built-in Cache Stampede protection on `GetOrderByIdQueryHandler`.
   * Centralized `OrderCacheKeys` with tag-based group invalidation (`RemoveByTagAsync`) triggered on `AddItem`, `Pay`, and `Cancel`.
@@ -60,13 +67,14 @@ graph TD
   * End-to-end W3C `traceparent` continuity across async boundaries: `HTTP` -> `PostgreSQL` -> `Outbox.Publish` -> `RabbitMQ` -> `Inbox Consumer`.
   * Custom telemetry: business counters (`orders.created`, `outbox.dead_lettered`) and spans (`Outbox.Publish`, `Maintenance.PurgeExpiredMessages`).
 * **Production Readiness, CI & Hardening:**
-  * REPR Minimal APIs (one endpoint per file) with RFC 7807 `ProblemDetails`, Scalar UI, and a 21-scenario `OrderProcessingEngine.Api.http` collection.
-  * Kubernetes Health Probes separating Liveness (`/health/live`) from Readiness (`/health/ready` checking PostgreSQL, Redis, and MassTransit bus).
+  * REPR Minimal APIs (one endpoint per file) with RFC 7807 `ProblemDetails` and Scalar UI.
+  * Kubernetes-ready Health Probes separating Liveness (`/health/live`) from Readiness (`/health/ready` checking PostgreSQL, Redis, and MassTransit bus).
   * Multi-stage **Ubuntu 24.04 Noble Chiseled** Docker image running as non-root (`UID 1654`) with zero shell attack surface, verified automatically in GitHub Actions CI.
-* **Comprehensive Testing Strategy:**
+  * Cross-platform **GNU `Makefile`** supporting both Linux/macOS and Windows PowerShell/CMD workflows.
+* **Comprehensive Testing Strategy (60 Automated Tests):**
   * **Unit Tests:** Domain invariants, `Money` arithmetic, `OrderId` parsing, `OrderCursor`, validators, and MediatR `ValidationBehavior`.
   * **Architecture Tests:** `NetArchTest` enforcing strict Domain and Application layer isolation from infrastructure drivers (`Npgsql`, `StackExchange.Redis`, `MassTransit`, `EF Core`).
-  * **Integration Tests:** Fully self-contained `Testcontainers` suite (`PostgreSQL`, `RabbitMQ`, `Redis`) verifying end-to-end order lifecycle, mutations, Keyset Pagination, Idempotency (`400`/`409`/`422`/replay), Rate Limiting (`429`), Outbox backoff/poison pills, concurrent Inbox duplicates, Retention purge, and Kubernetes health probes.
+  * **Integration Tests:** Self-contained `Testcontainers` suite (`PostgreSQL`, `RabbitMQ`, `Redis`) + local JWT signing (`TestJwtTokenGenerator` exercising the real `JwtBearerHandler`) covering end-to-end order lifecycle, mutations, RBAC/Ownership (`401`/`403`/Owner/Admin), Keyset Pagination, Idempotency (`400`/`409`/`422`/replay), Rate Limiting (`429`), Outbox backoff/poison pills, concurrent Inbox duplicates, Retention purge, and health probes.
 
 ---
 
@@ -74,34 +82,37 @@ graph TD
 
 * **Platform:** .NET 10 (C# latest)
 * **Architecture:** Clean Architecture, DDD, CQRS, REPR, Outbox/Inbox
+* **Security & Identity:** Keycloak 26 (OIDC), JWT Bearer Authentication, RBAC & Resource-Based Ownership
 * **Messaging:** MediatR, MassTransit, RabbitMQ 3
 * **Persistence & Caching:** Entity Framework Core (Npgsql), Dapper, PostgreSQL 17, HybridCache, Redis 7
 * **Observability:** OpenTelemetry SDK (OTLP), .NET Aspire Dashboard
 * **API & Edge Protection:** Minimal APIs, FluentValidation, RateLimiting, OpenAPI, Scalar UI
-* **Containerization & Load Testing:** Docker (Ubuntu Chiseled, non-root), Grafana k6, GNU Make
+* **Containerization & Load Testing:** Docker (Ubuntu Chiseled, non-root), Grafana k6, Cross-Platform GNU Make
 * **Testing:** xUnit, FluentAssertions, NetArchTest, Testcontainers (PostgreSql, RabbitMq, Redis)
 
 ---
 
 ## Available Endpoints (v2)
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `POST` | `/api/v2/orders` | Creates an order (requires `Idempotency-Key` with SHA-256 check, Rate Limited) |
-| `GET` | `/api/v2/orders` | Lists orders via Dapper Keyset Pagination (`?cursor=&pageSize=&status=`) |
-| `GET` | `/api/v2/orders/{id}` | Retrieves order details via L1/L2 `HybridCache` |
-| `POST` | `/api/v2/orders/{id}/items` | Adds an item to a `PendingPayment` order & invalidates cache by tag |
-| `POST` | `/api/v2/orders/{id}/pay` | Marks an order as `Paid` & invalidates cache by tag |
-| `POST` | `/api/v2/orders/{id}/cancel` | Cancels an order with a reason, publishes event & invalidates cache |
-| `GET` | `/health/live` | Kubernetes Liveness probe (host process health only) |
-| `GET` | `/health/ready` | Kubernetes Readiness probe (`postgresql`, `redis`, `masstransit-bus`) |
-| `GET` | `/scalar/v1` | Interactive Scalar API Reference |
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :---: | :--- |
+| `POST` | `/api/v2/orders` | `Customer`, `Admin` | Creates an order (requires `Idempotency-Key` with SHA-256 check, Rate Limited) |
+| `GET` | `/api/v2/orders` | `Customer`, `Admin` | Lists orders via Dapper Keyset Pagination (`?cursor=&pageSize=&status=`, tenant-scoped for `Customer`) |
+| `GET` | `/api/v2/orders/{id}` | `Customer`, `Admin` | Retrieves order details via L1/L2 `HybridCache` (owner or `Admin` only) |
+| `POST` | `/api/v2/orders/{id}/items` | `Customer`, `Admin` | Adds an item to a `PendingPayment` order & invalidates cache by tag |
+| `POST` | `/api/v2/orders/{id}/pay` | `Customer`, `Admin` | Marks an order as `Paid` & invalidates cache by tag |
+| `POST` | `/api/v2/orders/{id}/cancel` | `Customer`, `Admin` | Cancels an order with a reason, publishes event & invalidates cache |
+| `GET` | `/health/live` | `Public` | Kubernetes Liveness probe (host process health only) |
+| `GET` | `/health/ready` | `Public` | Kubernetes Readiness probe (`postgresql`, `redis`, `masstransit-bus`) |
+| `GET` | `/scalar/v1` | `Public` | Interactive Scalar API Reference (with Bearer token support) |
 
 ---
 
 ## Load Test Benchmarks (k6)
 
-Measured against the hardened **Ubuntu Chiseled (.NET 10)** container on native Linux (`25 VUs`, `45s` mixed workload: order creation + 25% idempotency replays + cold/hot cached reads + payment with tag invalidation + concurrent Dapper cursor pagination):
+`loadtests/orders-load-test.js` runs an OIDC-authenticated (`setup()` fetches JWT from Keycloak) mixed workload (`25 VUs`, `45s`: order creation + 25% idempotency replays + cold/hot cached reads + payment with tag invalidation + concurrent Dapper cursor pagination).
+
+Measured against the hardened **Ubuntu Chiseled (.NET 10)** container on native Linux (baseline pre-RS256 benchmark):
 
 | Metric | Median | p95 | Target SLO | Result |
 | :--- | :---: | :---: | :---: | :---: |
@@ -112,6 +123,8 @@ Measured against the hardened **Ubuntu Chiseled (.NET 10)** container on native 
 | **Redis Idempotency Replay** | `2.43 ms` | **`8.35 ms`** | `< 30 ms` | Pass |
 | **`POST /orders` (Write + Outbox + Redis)** | `10.77 ms` | **`28.33 ms`** | `< 250 ms` | Pass |
 
+*(With full Keycloak RS256 JWT validation enabled across all 7 containers, all checks pass at `100.00%` with `0.00%` HTTP error rate.)*
+
 ---
 
 ## Local Development Setup
@@ -120,7 +133,7 @@ Measured against the hardened **Ubuntu Chiseled (.NET 10)** container on native 
 * [.NET 10 SDK](https://dotnet.microsoft.com/)
 * [Docker & Docker Compose](https://www.docker.com/)
 * EF Core CLI tool (`dotnet tool restore` or `dotnet tool install --global dotnet-ef`)
-* GNU `make` *(optional, for one-command workflows)*
+* GNU `make` *(optional, cross-platform support for Linux/macOS and Windows)*
 
 ### 2. Environment Configuration
 Create a local `.env` file from the provided template and configure your local credentials:
@@ -129,7 +142,7 @@ cp .env.example .env
 ```
 
 ### 3. Start Infrastructure Services (Dev Mode)
-Launch PostgreSQL, RabbitMQ, Redis, and the Aspire Dashboard:
+Launch PostgreSQL, RabbitMQ, Redis, Keycloak 26 (auto-imports `order-processing` realm), and the Aspire Dashboard:
 ```bash
 make infra-up
 # or: docker compose up -d
@@ -152,7 +165,7 @@ make db-migrate
 ```
 
 ### 6. Run Tests
-Runs all Unit, Architecture, and Testcontainers Integration tests (ephemeral containers provisioned automatically):
+Runs all 60 Unit, Architecture, and Testcontainers Integration tests (ephemeral containers provisioned automatically; JWT validation runs against local signing keys):
 ```bash
 make test       # Full suite (Unit + Architecture + Testcontainers Integration)
 make test-unit  # Fast Unit & Architecture tests only (no Docker required)
@@ -176,7 +189,7 @@ make api-down
 ### 8. Load Testing & Diagnostics (via `Makefile`)
 Run `make` (or `make help`) to view all available targets:
 ```bash
-make load-test-bench  # Rebuild API with elevated rate limits, wait for /health/ready, and run k6
+make load-test-bench  # Rebuild API with elevated rate limits, wait for /health/ready, and run JWT-authenticated k6
 make db-stats         # Inspect orders, pending/dead-lettered outbox, and inbox row counts
 make docker-verify    # Verify Chiseled image size, non-root UID (1654), and zero-shell hardening
 make health           # Check Kubernetes /health/live and /health/ready probes
@@ -184,5 +197,6 @@ make health           # Check Kubernetes /health/live and /health/ready probes
 
 ### Local UI & Dashboards
 * **Scalar API Reference:** `http://localhost:5044/scalar/v1` (or `:8080/scalar/v1` in Docker)
+* **Keycloak Admin Console:** `http://localhost:8180` *(dev realm: `order-processing`, users: `alice`, `bob`, `admin`)*
 * **Aspire Telemetry Dashboard:** `http://localhost:18888`
 * **RabbitMQ Management UI:** `http://localhost:15672`
