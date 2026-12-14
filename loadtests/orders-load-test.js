@@ -3,7 +3,11 @@ import crypto from 'k6/crypto';
 import { check, sleep } from 'k6';
 import { Trend, Counter } from 'k6/metrics';
 
-const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
+const BASE_URL = __ENV.BASE_URL || 'http://api:8080';
+const KEYCLOAK_URL = __ENV.KEYCLOAK_URL || 'http://keycloak:8080';
+const KC_CLIENT_ID = __ENV.KC_CLIENT_ID || 'order-processing-api';
+const KC_USERNAME = __ENV.KC_USERNAME || 'admin';
+const KC_PASSWORD = __ENV.KC_PASSWORD || 'admin123';
 
 // Custom latency & business telemetry metrics
 const createOrderDuration = new Trend('create_order_duration', true);
@@ -50,7 +54,37 @@ function generateUuid() {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function orderLifecycle() {
+// Fetch a JWT access token once from Keycloak before starting load stages
+export function setup() {
+    const tokenUrl = `${KEYCLOAK_URL}/realms/order-processing/protocol/openid-connect/token`;
+    const formBody = {
+        client_id: KC_CLIENT_ID,
+        grant_type: 'password',
+        username: KC_USERNAME,
+        password: KC_PASSWORD,
+    };
+
+    const res = http.post(tokenUrl, formBody, {
+        tags: { name: 'POST /keycloak/token', endpoint: 'auth_token' },
+    });
+
+    const ok = check(res, {
+        'Keycloak token status is 200': (r) => r.status === 200,
+        'Keycloak returned access_token': (r) => r.body && r.json('access_token') !== undefined,
+    });
+
+    if (!ok) {
+        throw new Error(`Failed to obtain JWT from Keycloak (${tokenUrl}): HTTP ${res.status} - ${res.body}`);
+    }
+
+    return { token: res.json('access_token') };
+}
+
+export function orderLifecycle(data) {
+    const authHeaders = {
+        Authorization: `Bearer ${data.token}`,
+    };
+
     const idempotencyKey = generateUuid();
     const payload = JSON.stringify({
         customerId: generateUuid(),
@@ -67,6 +101,7 @@ export function orderLifecycle() {
 
     const postParams = {
         headers: {
+            ...authHeaders,
             'Content-Type': 'application/json',
             'Idempotency-Key': idempotencyKey,
         },
@@ -79,7 +114,7 @@ export function orderLifecycle() {
 
     const createdOk = check(createRes, {
         'POST /orders status is 201': (r) => r.status === 201,
-        'POST /orders returns orderId': (r) => r.json('orderId') !== undefined,
+        'POST /orders returns orderId': (r) => r.status === 201 && r.body && r.json('orderId') !== undefined,
     });
 
     if (!createdOk) {
@@ -100,7 +135,7 @@ export function orderLifecycle() {
 
         check(replayRes, {
             'Replay returns 201': (r) => r.status === 201,
-            'Replay returns same orderId': (r) => r.json('orderId') === orderId,
+            'Replay returns same orderId': (r) => r.status === 201 && r.body && r.json('orderId') === orderId,
             'Replay has X-Idempotent-Replayed header': (r) =>
                 r.headers['X-Idempotent-Replayed'] === 'true',
         });
@@ -108,16 +143,18 @@ export function orderLifecycle() {
 
     // 3. Cold GET (populates HybridCache L1 + L2 Redis)
     const coldGetRes = http.get(`${BASE_URL}/api/v2/orders/${orderId}`, {
+        headers: authHeaders,
         tags: { name: 'GET /api/v2/orders/{id}', endpoint: 'get_order_cold' },
     });
     check(coldGetRes, {
         'Cold GET status is 200': (r) => r.status === 200,
-        'Cold GET status is PendingPayment': (r) => r.json('status') === 'PendingPayment',
+        'Cold GET status is PendingPayment': (r) => r.status === 200 && r.body && r.json('status') === 'PendingPayment',
     });
 
     // 4. Three consecutive hot GETs (served from HybridCache L1 In-Memory)
     for (let i = 0; i < 3; i++) {
         const hotGetRes = http.get(`${BASE_URL}/api/v2/orders/${orderId}`, {
+            headers: authHeaders,
             tags: { name: 'GET /api/v2/orders/{id}', endpoint: 'get_order_cached' },
         });
         cachedGetDuration.add(hotGetRes.timings.duration);
@@ -128,6 +165,7 @@ export function orderLifecycle() {
 
     // 5. Pay Order (emits OrderPaidDomainEvent + invalidates HybridCache by tag)
     const payRes = http.post(`${BASE_URL}/api/v2/orders/${orderId}/pay`, null, {
+        headers: authHeaders,
         tags: { name: 'POST /api/v2/orders/{id}/pay', endpoint: 'pay_order' },
     });
     check(payRes, {
@@ -136,17 +174,22 @@ export function orderLifecycle() {
 
     // 6. Verify fresh state after tag-based cache invalidation
     const afterPayRes = http.get(`${BASE_URL}/api/v2/orders/${orderId}`, {
+        headers: authHeaders,
         tags: { name: 'GET /api/v2/orders/{id}', endpoint: 'get_order_after_pay' },
     });
     check(afterPayRes, {
         'GET after pay status is 200': (r) => r.status === 200,
-        'GET after pay reflects Paid status': (r) => r.json('status') === 'Paid',
+        'GET after pay reflects Paid status': (r) => r.status === 200 && r.body && r.json('status') === 'Paid',
     });
 
     sleep(0.1);
 }
 
-export function cursorPagination() {
+export function cursorPagination(data) {
+    const authHeaders = {
+        Authorization: `Bearer ${data.token}`,
+    };
+
     let cursor = null;
 
     // Walk through up to 3 pages using Keyset Pagination
@@ -156,13 +199,14 @@ export function cursorPagination() {
             : `${BASE_URL}/api/v2/orders?pageSize=20`;
 
         const res = http.get(url, {
+            headers: authHeaders,
             tags: { name: 'GET /api/v2/orders?paged', endpoint: 'get_orders_paged' },
         });
         cursorPageDuration.add(res.timings.duration);
 
         const ok = check(res, {
             'GET /orders paged status is 200': (r) => r.status === 200,
-            'GET /orders returns items array': (r) => Array.isArray(r.json('items')),
+            'GET /orders returns items array': (r) => r.status === 200 && r.body && Array.isArray(r.json('items')),
         });
 
         if (!ok || !res.json('hasNextPage')) {
