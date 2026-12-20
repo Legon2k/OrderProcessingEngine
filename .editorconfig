@@ -40,3 +40,8 @@ dotnet_diagnostic.CS8625.severity = none
 [**/Migrations/*.cs]
 dotnet_diagnostic.CA1825.severity = none
 dotnet_diagnostic.CA1861.severity = none
+
+# Standard 2-space indentation for Kubernetes & Helm templates (required for nindent alignment)
+[deploy/helm/**/*.{yaml,yml,tpl}]
+indent_style = space
+indent_size = 2

@@ -4,6 +4,7 @@
 SLN           ?= OrderProcessingEngine.slnx
 API_PROJ      ?= src/OrderProcessingEngine.Api
 INFRA_PROJ    ?= src/OrderProcessingEngine.Infrastructure
+HELM_CHART    ?= deploy/helm/order-processing-engine
 API_URL       ?= http://localhost:8080
 DOCKER_NET    ?= orderprocessingengine_default
 POSTGRES_USER ?= postgres
@@ -28,7 +29,7 @@ endif
 	infra-up infra-down infra-reset stack-up stack-down api-up api-down ps logs-api \
 	build run test test-unit test-int \
 	db-migrate db-add-migration migrations-build migrations-run db-stats redis-keys rmq-queues \
-	health docker-verify load-test load-test-local load-test-bench
+	helm-lint health docker-verify load-test load-test-local load-test-bench
 
 help: ## Show available commands
 	@$(HELP_CMD)
@@ -106,7 +107,11 @@ redis-keys: ## List all keys currently stored in Redis
 rmq-queues: ## List RabbitMQ queues and message counts
 	docker exec -i order-processing-rabbitmq rabbitmqctl list_queues name messages consumers
 
-##@ Verification & Load Testing (k6)
+##@ Kubernetes, Verification & Load Testing (k6)
+
+helm-lint: ## Lint Helm chart and validate rendered K8s manifests strictly with kubeconform via Docker
+	docker run --rm -v "$(CURDIR):/workspace" -w /workspace alpine/helm:3.17 lint --strict $(HELM_CHART)
+	docker run --rm -v "$(CURDIR):/workspace" -w /workspace alpine/helm:3.17 template order-engine $(HELM_CHART) | docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary
 
 health: ## Check Kubernetes Liveness and Readiness probes (override with API_URL=...)
 	@echo --- Liveness ($(API_URL)/health/live) ---

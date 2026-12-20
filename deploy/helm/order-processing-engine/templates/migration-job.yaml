@@ -1,0 +1,72 @@
+{{- if .Values.migrations.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "order-processing-engine.fullname" . }}-db-migrate
+  labels:
+    {{- include "order-processing-engine.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-migrations
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "order-processing-engine.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: db-migrations
+    spec:
+      # Omit custom ServiceAccount here: pre-install hooks run BEFORE templates/serviceaccount.yaml is created.
+      # Using the namespace default SA with automountServiceAccountToken=false keeps zero K8s API access.
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: efbundle
+          image: "{{ .Values.migrations.image.repository }}:{{ .Values.migrations.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.migrations.image.pullPolicy }}
+          args:
+            - "--verbose"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1654
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # Ensure self-contained efbundle extracts native libs into the writable /tmp emptyDir
+            - name: DOTNET_BUNDLE_EXTRACT_BASE_DIR
+              value: "/tmp"
+            - name: HOME
+              value: "/tmp"
+            # Least privilege: migration job receives only the database connection string
+            - name: ConnectionStrings__Database
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "order-processing-engine.secretName" . }}
+                  key: ConnectionStrings__Database
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+{{- end }}

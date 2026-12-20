@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "order-processing-engine.fullname" . }}-config
+  labels:
+    {{- include "order-processing-engine.labels" . | nindent 4 }}
+data:
+  ASPNETCORE_ENVIRONMENT: {{ .Values.config.aspNetCoreEnvironment | quote }}
+  ASPNETCORE_HTTP_PORTS: {{ .Values.service.targetPort | quote }}
+  EnableSwaggerUI: {{ .Values.config.enableSwaggerUI | quote }}
+  ConnectionStrings__Redis: {{ .Values.config.redisConfiguration | quote }}
+  RabbitMQ__Host: {{ .Values.config.rabbitMqHost | quote }}
+  RabbitMQ__Port: {{ .Values.config.rabbitMqPort | quote }}
+  Authentication__Authority: {{ .Values.config.authAuthority | quote }}
+ {{- if .Values.config.authMetadataAddress }}
+  Authentication__MetadataAddress: {{ .Values.config.authMetadataAddress | quote }}
+ {{- end }}
+ {{- if .Values.config.authAdditionalValidIssuer }}
+  Authentication__AdditionalValidIssuers__0: {{ .Values.config.authAdditionalValidIssuer | quote }}
+ {{- end }}
+  Authentication__Audience: {{ .Values.config.authAudience | quote }}
+  Authentication__RequireHttpsMetadata: {{ .Values.config.authRequireHttpsMetadata | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otlpEndpoint | quote }}
+  RateLimiting__TokenLimit: {{ .Values.config.rateLimitTokenLimit | quote }}
+  RateLimiting__TokensPerPeriod: {{ .Values.config.rateLimitTokensPerPeriod | quote }}
+  RateLimiting__ReplenishmentPeriodSeconds: {{ .Values.config.rateLimitReplenishmentPeriodSeconds | quote }}
+  Retention__MessageRetentionDays: {{ .Values.config.messageRetentionDays | quote }}
+  Retention__CleanupIntervalSeconds: {{ .Values.config.retentionCleanupIntervalSeconds | quote }}

@@ -1,0 +1,32 @@
+# Local k3d cluster values (attached to docker-compose network `orderprocessingengine_default`)
+image:
+  repository: order-processing-api
+  pullPolicy: IfNotPresent
+  tag: "local"
+
+migrations:
+  enabled: true
+  image:
+    repository: order-processing-migrations
+    pullPolicy: IfNotPresent
+    tag: "local"
+
+config:
+  aspNetCoreEnvironment: "Production"
+  enableSwaggerUI: "true"
+  redisConfiguration: "redis:6379"
+  rabbitMqHost: "rabbitmq"
+  rabbitMqPort: "5672"
+  authAuthority: "http://localhost:8180/realms/order-processing"
+  authMetadataAddress: "http://keycloak:8080/realms/order-processing/.well-known/openid-configuration"
+  authAdditionalValidIssuer: "http://keycloak:8080/realms/order-processing"
+  authAudience: "order-processing-api"
+  authRequireHttpsMetadata: "false"
+  otlpEndpoint: "http://aspire-dashboard:18889"
+  rateLimitTokenLimit: "50000"
+  rateLimitTokensPerPeriod: "50000"
+  rateLimitReplenishmentPeriodSeconds: "5"
+
+secrets:
+  # Pre-created via kubectl before `helm upgrade --install` so the pre-install migration Job can mount it
+  existingSecret: "order-engine-secrets"

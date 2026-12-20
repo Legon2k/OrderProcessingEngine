@@ -1,0 +1,6 @@
+apiVersion: v2
+name: order-processing-engine
+description: Production Helm chart for OrderProcessingEngine (.NET 10 Ubuntu Chiseled, DDD/CQRS, Outbox/Inbox)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
