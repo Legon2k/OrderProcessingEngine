@@ -1,6 +1,9 @@
 # OrderProcessingEngine
 
-Production-ready, event-driven distributed order processing engine built with Clean Architecture, Domain-Driven Design (DDD), CQRS (EF Core Write + Dapper Read), OIDC/JWT Security (Keycloak + RBAC), Transactional Outbox/Inbox, HybridCache, OpenTelemetry, and .NET 10.
+[![CI Pipeline](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/ci.yml)
+[![CD Pipeline (GHCR)](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/cd.yml/badge.svg)](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/cd.yml)
+
+Production-ready, cloud-native, event-driven distributed order processing engine built with Clean Architecture, Domain-Driven Design (DDD), CQRS (EF Core Write + Dapper Read), OIDC/JWT Security (Keycloak + RBAC), Transactional Outbox/Inbox, HybridCache, OpenTelemetry, Helm/Kubernetes, and .NET 10.
 
 ---
 
@@ -66,11 +69,11 @@ graph TD
   * Full OTLP export for Distributed Traces, Metrics, and Structured Logs (`AspNetCore`, `HttpClient`, `Runtime`, `Npgsql.OpenTelemetry`, `MassTransit`, custom `DiagnosticsConfig`).
   * End-to-end W3C `traceparent` continuity across async boundaries: `HTTP` -> `PostgreSQL` -> `Outbox.Publish` -> `RabbitMQ` -> `Inbox Consumer`.
   * Custom telemetry: business counters (`orders.created`, `outbox.dead_lettered`) and spans (`Outbox.Publish`, `Maintenance.PurgeExpiredMessages`).
-* **Production Readiness, CI & Hardening:**
-  * REPR Minimal APIs (one endpoint per file) with RFC 7807 `ProblemDetails` and Scalar UI.
-  * Kubernetes-ready Health Probes separating Liveness (`/health/live`) from Readiness (`/health/ready` checking PostgreSQL, Redis, and MassTransit bus).
-  * Multi-stage **Ubuntu 24.04 Noble Chiseled** Docker image running as non-root (`UID 1654`) with zero shell attack surface, verified automatically in GitHub Actions CI.
-  * Cross-platform **GNU `Makefile`** supporting both Linux/macOS and Windows PowerShell/CMD workflows.
+* **Cloud-Native Packaging, Migrations & CI/CD:**
+  * **Hardened Runtime Images:** Multi-stage **Ubuntu 24.04 Noble Chiseled** images (`Dockerfile` and `Dockerfile.migrations`) running strictly as non-root (`UID 1654`) with zero shell attack surface.
+  * **Zero-Race Production DB Migrations (`efbundle`):** Standalone self-contained EF Core Migration Bundle running via `ApplicationDbContextFactory` (bypasses `Program.cs`, reads `ConnectionStrings__Database` from env, executes in `Globalization Invariant Mode` on `runtime-deps:10.0-noble-chiseled`). Runs as a one-shot container in Compose and a `pre-install,pre-upgrade` Job hook in Kubernetes.
+  * **Kubernetes & Helm Chart (`deploy/helm/order-processing-engine/`):** Production chart featuring `startupProbe` / `livenessProbe` / `readinessProbe`, zero-downtime rolling updates (`maxUnavailable: 0`), `ConfigMap` checksum rollouts, `existingSecret` support, `HorizontalPodAutoscaler` (`autoscaling/v2`, 2–10 replicas), and strict `Restricted` Pod Security (`readOnlyRootFilesystem: true` + `/tmp` `emptyDir`, `capabilities.drop: [ALL]`, `automountServiceAccountToken: false`), verified against real **k3d** clusters.
+  * **GitHub Actions CI/CD:** Parallel CI (`.github/workflows/ci.yml`) running all tests, `helm lint --strict`, `kubeconform -strict`, and `UID 1654` image checks; automated CD (`.github/workflows/cd.yml`) publishing versioned Chiseled images to **GitHub Container Registry (`ghcr.io`)** on `main` and `v*` tags.
 * **Comprehensive Testing Strategy (60 Automated Tests):**
   * **Unit Tests:** Domain invariants, `Money` arithmetic, `OrderId` parsing, `OrderCursor`, validators, and MediatR `ValidationBehavior`.
   * **Architecture Tests:** `NetArchTest` enforcing strict Domain and Application layer isolation from infrastructure drivers (`Npgsql`, `StackExchange.Redis`, `MassTransit`, `EF Core`).
@@ -84,10 +87,10 @@ graph TD
 * **Architecture:** Clean Architecture, DDD, CQRS, REPR, Outbox/Inbox
 * **Security & Identity:** Keycloak 26 (OIDC), JWT Bearer Authentication, RBAC & Resource-Based Ownership
 * **Messaging:** MediatR, MassTransit, RabbitMQ 3
-* **Persistence & Caching:** Entity Framework Core (Npgsql), Dapper, PostgreSQL 17, HybridCache, Redis 7
+* **Persistence & Caching:** Entity Framework Core (Npgsql, `efbundle`), Dapper, PostgreSQL 17, HybridCache, Redis 7
 * **Observability:** OpenTelemetry SDK (OTLP), .NET Aspire Dashboard
 * **API & Edge Protection:** Minimal APIs, FluentValidation, RateLimiting, OpenAPI, Scalar UI
-* **Containerization & Load Testing:** Docker (Ubuntu Chiseled, non-root), Grafana k6, Cross-Platform GNU Make
+* **Cloud-Native & CI/CD:** Docker (Ubuntu Chiseled, non-root `UID 1654`), Kubernetes, Helm 3, `k3d`, `kubeconform`, GitHub Actions, GHCR, Grafana k6, Cross-Platform GNU Make
 * **Testing:** xUnit, FluentAssertions, NetArchTest, Testcontainers (PostgreSql, RabbitMq, Redis)
 
 ---
@@ -161,7 +164,8 @@ dotnet user-secrets set "RabbitMQ:Password" "<PASSWORD>" --project src/OrderProc
 ### 5. Apply Database Migrations
 ```bash
 make db-migrate
-# or: dotnet ef database update --project src/OrderProcessingEngine.Infrastructure --startup-project src/OrderProcessingEngine.Api
+# or run the standalone Chiseled efbundle container:
+make migrations-run
 ```
 
 ### 6. Run Tests
@@ -176,27 +180,69 @@ make test-unit  # Fast Unit & Architecture tests only (no Docker required)
 **Option A — Local SDK (Development, port `5044`):**
 ```bash
 make run
-# or: dotnet run --project src/OrderProcessingEngine.Api
 ```
 
-**Option B — Full Containerized Stack (Ubuntu Chiseled API on port `8080`):**
+**Option B — Full Containerized Stack (Chiseled `efbundle` migrations + Ubuntu Chiseled API on port `8080`):**
 ```bash
 make stack-up
 # Stop/remove only the API container while keeping infra running:
 make api-down
 ```
 
-### 8. Load Testing & Diagnostics (via `Makefile`)
+---
+
+## Kubernetes Deployment (Helm & `k3d`)
+
+### 1. Validate Helm Chart & Kubernetes Schemas
+```bash
+make helm-lint
+```
+
+### 2. Deploy to a Local `k3d` Cluster
+With dev infrastructure running (`make infra-up`), create a `k3d` cluster attached to the Compose network, import both Chiseled images, and deploy via Helm:
+
+```bash
+# 1. Build and import local Chiseled images
+docker build -f Dockerfile -t order-processing-api:local .
+docker build -f Dockerfile.migrations -t order-processing-migrations:local .
+k3d cluster create order-dev --network orderprocessingengine_default --agents 1 --wait
+k3d image import order-processing-api:local order-processing-migrations:local -c order-dev
+
+# 2. Pre-create Kubernetes Secret (for pre-install efbundle Job hook & API pods)
+set -a && source .env && set +a
+kubectl create namespace order-processing
+kubectl create secret generic order-engine-secrets --namespace order-processing \
+  --from-literal="ConnectionStrings__Database=Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}" \
+  --from-literal="RabbitMQ__Username=${RABBITMQ_DEFAULT_USER}" \
+  --from-literal="RabbitMQ__Password=${RABBITMQ_DEFAULT_PASS}"
+
+# 3. Install via Helm (runs pre-install efbundle Job before rolling out 2 API replicas)
+helm upgrade --install order-engine deploy/helm/order-processing-engine \
+  --namespace order-processing \
+  -f deploy/helm/order-processing-engine/values-k3d.yaml \
+  --wait --timeout 3m
+
+# 4. Forward K8s Service to localhost:8090
+kubectl port-forward svc/order-engine-order-processing-engine 8090:80 -n order-processing
+```
+
+*(Production images are automatically published by `.github/workflows/cd.yml` to `ghcr.io/YOUR_GITHUB_USERNAME/order-processing-api` and `ghcr.io/YOUR_GITHUB_USERNAME/order-processing-migrations` on `main` pushes and `v*` release tags).*
+
+---
+
+## Diagnostics & Load Testing (`Makefile`)
+
 Run `make` (or `make help`) to view all available targets:
 ```bash
 make load-test-bench  # Rebuild API with elevated rate limits, wait for /health/ready, and run JWT-authenticated k6
 make db-stats         # Inspect orders, pending/dead-lettered outbox, and inbox row counts
-make docker-verify    # Verify Chiseled image size, non-root UID (1654), and zero-shell hardening
+make docker-verify    # Verify Chiseled image sizes, non-root UID (1654), and zero-shell hardening
 make health           # Check Kubernetes /health/live and /health/ready probes
+make helm-lint        # Run helm lint --strict and kubeconform -strict via Docker
 ```
 
 ### Local UI & Dashboards
-* **Scalar API Reference:** `http://localhost:5044/scalar/v1` (or `:8080/scalar/v1` in Docker)
+* **Scalar API Reference:** `http://localhost:5044/scalar/v1` (or `:8080/scalar/v1` in Docker, `:8090/scalar/v1` in `k3d`)
 * **Keycloak Admin Console:** `http://localhost:8180` *(dev realm: `order-processing`, users: `alice`, `bob`, `admin`)*
 * **Aspire Telemetry Dashboard:** `http://localhost:18888`
 * **RabbitMQ Management UI:** `http://localhost:15672`
