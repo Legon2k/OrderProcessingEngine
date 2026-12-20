@@ -8,6 +8,7 @@ on:
 
 jobs:
     build-and-test:
+        name: Build & Run All Tests
         runs-on: ubuntu-latest
 
         steps:
@@ -28,9 +29,32 @@ jobs:
             - name: Run Unit, Architecture & Testcontainers Integration Tests
               run: dotnet test OrderProcessingEngine.slnx --no-build -c Release --verbosity normal
 
-            - name: Verify Ubuntu Chiseled Docker Image Build & Non-Root User
+    helm-and-containers:
+        name: Validate Helm Chart & Chiseled Images
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+
+            - name: Lint Helm Chart & Validate K8s Schemas (kubeconform)
               run: |
-                  docker build -t order-processing-api:ci .
-                  USER_UID=$(docker inspect --format='{{.Config.User}}' order-processing-api:ci)
-                  echo "Detected image runtime UID: $USER_UID"
-                  test "$USER_UID" = "1654"
+                  docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace alpine/helm:3.17 \
+                    lint --strict deploy/helm/order-processing-engine
+                  docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace alpine/helm:3.17 \
+                    template order-engine deploy/helm/order-processing-engine \
+                    | docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary
+
+            - name: Verify Ubuntu Chiseled API Image & Non-Root UID
+              run: |
+                  docker build -f Dockerfile -t order-processing-api:ci .
+                  API_UID=$(docker inspect --format='{{.Config.User}}' order-processing-api:ci)
+                  echo "Detected API runtime UID: $API_UID"
+                  test "$API_UID" = "1654"
+
+            - name: Verify Ubuntu Chiseled Migrations Image (efbundle) & Non-Root UID
+              run: |
+                  docker build -f Dockerfile.migrations -t order-processing-migrations:ci .
+                  MIG_UID=$(docker inspect --format='{{.Config.User}}' order-processing-migrations:ci)
+                  echo "Detected Migrations runtime UID: $MIG_UID"
+                  test "$MIG_UID" = "1654"

@@ -1,7 +1,7 @@
 replicaCount: 2
 
 image:
-    repository: ghcr.io/your-github-username/order-processing-api
+    repository: ghcr.io/legon2k/order-processing-api
     pullPolicy: IfNotPresent
     tag: "latest"
 
@@ -10,7 +10,7 @@ imagePullSecrets: []
 migrations:
     enabled: true
     image:
-        repository: ghcr.io/your-github-username/order-processing-migrations
+        repository: ghcr.io/legon2k/order-processing-migrations
         pullPolicy: IfNotPresent
         tag: "latest"
     backoffLimit: 3
