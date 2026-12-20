@@ -80,6 +80,19 @@ services:
             retries: 10
             start_period: 30s
 
+    migrations:
+        build:
+            context: .
+            dockerfile: Dockerfile.migrations
+        container_name: order-processing-migrations
+        profiles: ["full"]
+        restart: "no"
+        environment:
+            ConnectionStrings__Database: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-order_processing_db};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:?Error - POSTGRES_PASSWORD must be set in .env}"
+        depends_on:
+            postgres:
+                condition: service_healthy
+
     api:
         build:
             context: .
@@ -112,6 +125,8 @@ services:
             RateLimiting__TokensPerPeriod: "${RATE_LIMIT_TOKENS_PER_PERIOD:-2500}"
             RateLimiting__ReplenishmentPeriodSeconds: "5"
         depends_on:
+            migrations:
+                condition: service_completed_successfully
             postgres:
                 condition: service_healthy
             rabbitmq:

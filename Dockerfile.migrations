@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1
+
+# ==============================================================================
+# Stage 1: Build self-contained EF Core Migration Bundle (efbundle)
+# ==============================================================================
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG BUILD_CONFIGURATION=Release
+ARG TARGET_RID=linux-x64
+WORKDIR /src
+
+# Install pinned dotnet-ef CLI tool matching EF Core 10.0.4
+RUN dotnet tool install --global dotnet-ef --version 10.0.4
+ENV PATH="$PATH:/root/.dotnet/tools"
+
+# Copy CPM, Directory build props, and editorconfig for optimal layer caching
+COPY Directory.Build.props Directory.Packages.props .editorconfig* ./
+
+# Copy all project files and restore NuGet dependencies
+COPY src/OrderProcessingEngine.Domain/*.csproj src/OrderProcessingEngine.Domain/
+COPY src/OrderProcessingEngine.Application/*.csproj src/OrderProcessingEngine.Application/
+COPY src/OrderProcessingEngine.Infrastructure/*.csproj src/OrderProcessingEngine.Infrastructure/
+COPY src/OrderProcessingEngine.Api/*.csproj src/OrderProcessingEngine.Api/
+
+RUN dotnet restore src/OrderProcessingEngine.Api/OrderProcessingEngine.Api.csproj
+
+# Copy source code and compile self-contained single-file migration executable
+COPY src/ src/
+
+RUN dotnet ef migrations bundle \
+    --project src/OrderProcessingEngine.Infrastructure/OrderProcessingEngine.Infrastructure.csproj \
+    --startup-project src/OrderProcessingEngine.Api/OrderProcessingEngine.Api.csproj \
+    --configuration $BUILD_CONFIGURATION \
+    --self-contained \
+    --target-runtime $TARGET_RID \
+    --force \
+    --output /app/efbundle
+
+# ==============================================================================
+# Stage 2: Minimal Hardened Runtime (Ubuntu 24.04 Noble Chiseled runtime-deps)
+# Npgsql works cleanly in Globalization Invariant Mode (~16 MB base image, zero shell).
+# Switch to 10.0-noble-chiseled-extra only if future migrations require ICU / tzdata.
+# ==============================================================================
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled AS final
+WORKDIR /app
+
+# Explicitly enforce Globalization Invariant Mode for minimal Chiseled image without libicu
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
+
+# Switch to standard non-root user (UID 1654)
+USER $APP_UID
+
+COPY --from=build --chown=$APP_UID:$APP_UID /app/efbundle ./efbundle
+
+ENTRYPOINT ["./efbundle"]
+CMD ["--verbose"]

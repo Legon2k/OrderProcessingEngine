@@ -15,17 +15,19 @@ ifeq ($(OS),Windows_NT)
 	CHECK_NAME = if "$(NAME)"=="" (echo Error: NAME is required. Usage: make db-add-migration NAME=MyMigration && exit 1)
 	HELP_CMD   = powershell -NoProfile -Command "Get-Content '$(firstword $(MAKEFILE_LIST))' | ForEach-Object { if ($$_ -match '^##@ (.+)') { Write-Host ''; Write-Host $$Matches[1] -ForegroundColor White } elseif ($$_ -match '^([a-zA-Z0-9_-]+):.*?## (.+)') { Write-Host ('  {0,-20} {1}' -f $$Matches[1], $$Matches[2]) -ForegroundColor Cyan } }"
 	K6_LOCAL   = docker run --rm -i -v "$(CURDIR)/loadtests:/scripts" grafana/k6 run -e BASE_URL=http://host.docker.internal:5044 -e KEYCLOAK_URL=http://host.docker.internal:8180 /scripts/orders-load-test.js
+	ECHO_NL    = echo.
 else
 	WAIT_READY = until curl -sf http://localhost:8080/health/ready > /dev/null; do sleep 1; done
 	CHECK_NAME = test -n "$(NAME)" || (echo "Error: NAME is required. Usage: make db-add-migration NAME=MyMigration" && exit 1)
 	HELP_CMD   = awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 	K6_LOCAL   = docker run --rm -i --network host -v "$(CURDIR)/loadtests:/scripts" grafana/k6 run -e BASE_URL=http://localhost:5044 -e KEYCLOAK_URL=http://localhost:8180 /scripts/orders-load-test.js
+	ECHO_NL    = echo ""
 endif
 
 .PHONY: help \
 	infra-up infra-down infra-reset stack-up stack-down api-up api-down ps logs-api \
 	build run test test-unit test-int \
-	db-migrate db-add-migration db-stats redis-keys rmq-queues \
+	db-migrate db-add-migration migrations-build migrations-run db-stats redis-keys rmq-queues \
 	health docker-verify load-test load-test-local load-test-bench
 
 help: ## Show available commands
@@ -43,7 +45,7 @@ infra-reset: ## Wipe all Docker volumes and restart clean infrastructure
 	docker compose --profile full down -v
 	docker compose up -d
 
-stack-up: ## Build Ubuntu Chiseled image and start full stack (API on :8080)
+stack-up: ## Build Chiseled API + efbundle migrations and start full stack (API on :8080)
 	docker compose --profile full up -d --build
 
 stack-down: ## Stop full stack including API container
@@ -82,12 +84,18 @@ test-int: ## Run Testcontainers Integration tests (PostgreSQL + RabbitMQ + Redis
 
 ##@ Database, Cache & Broker Inspection
 
-db-migrate: ## Apply pending EF Core migrations to PostgreSQL
+db-migrate: ## Apply pending EF Core migrations locally via dotnet-ef
 	dotnet ef database update --project $(INFRA_PROJ) --startup-project $(API_PROJ)
 
 db-add-migration: ## Create a new EF Core migration (usage: make db-add-migration NAME=MyMigration)
 	@$(CHECK_NAME)
 	dotnet ef migrations add $(NAME) --project $(INFRA_PROJ) --startup-project $(API_PROJ) --output-dir Persistence/Migrations
+
+migrations-build: ## Build standalone Chiseled efbundle migrations Docker image
+	docker build -f Dockerfile.migrations -t order-processing-migrations:local .
+
+migrations-run: ## Run one-shot efbundle migrations container against PostgreSQL via Compose
+	docker compose --profile full run --rm --build migrations
 
 db-stats: ## Inspect PostgreSQL counts for orders, outbox (pending/dead-lettered), and inbox
 	docker exec -i order-processing-postgres psql -U $(POSTGRES_USER) -d $(POSTGRES_DB) -c "SELECT (SELECT count(*) FROM orders) AS orders_cnt, (SELECT count(*) FROM outbox_messages WHERE processed_on_utc IS NULL AND is_dead_lettered = FALSE) AS outbox_pending, (SELECT count(*) FROM outbox_messages WHERE is_dead_lettered = TRUE) AS outbox_dead_lettered, (SELECT count(*) FROM inbox_messages) AS inbox_processed;"
@@ -103,16 +111,17 @@ rmq-queues: ## List RabbitMQ queues and message counts
 health: ## Check Kubernetes Liveness and Readiness probes (override with API_URL=...)
 	@echo --- Liveness ($(API_URL)/health/live) ---
 	@curl -s $(API_URL)/health/live
-	@echo.
+	@$(ECHO_NL)
 	@echo --- Readiness ($(API_URL)/health/ready) ---
 	@curl -s $(API_URL)/health/ready
-	@echo.
+	@$(ECHO_NL)
 
 docker-verify: ## Verify Chiseled image size, non-root UID (1654), and zero-shell hardening
-	@echo --- Image Size ---
+	@echo --- Image Sizes ---
 	@docker images orderprocessingengine-api
+	@docker images order-processing-migrations
 	@echo --- Runtime User UID (expected: 1654) ---
-	@docker inspect --format="User UID: {{.Config.User}}" order-processing-api
+	@docker inspect --format="API UID: {{.Config.User}}" order-processing-api
 	@echo --- Shell Hardening Check (expected to fail) ---
 	@docker exec order-processing-api /bin/sh -c "echo BREACH" 2>&1 || echo OK: No shell present in Chiseled container
 
