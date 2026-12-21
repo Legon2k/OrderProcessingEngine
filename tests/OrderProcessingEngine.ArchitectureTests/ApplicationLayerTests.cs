@@ -1,5 +1,5 @@
 using System.Reflection;
-using FluentAssertions;
+using AwesomeAssertions;
 using NetArchTest.Rules;
 using OrderProcessingEngine.Application.Common.Interfaces;
 using Xunit;

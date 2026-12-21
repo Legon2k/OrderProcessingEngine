@@ -14,7 +14,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
 
       <!-- Add Architecture testing dependencies -->
-      <PackageReference Include="FluentAssertions" />
+      <PackageReference Include="AwesomeAssertions" />
       <PackageReference Include="NetArchTest.Rules" />
   </ItemGroup>
 

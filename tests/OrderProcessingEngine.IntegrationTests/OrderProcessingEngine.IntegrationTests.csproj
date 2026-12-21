@@ -13,7 +13,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
       <!-- Integration testing packages -->
-      <PackageReference Include="FluentAssertions" />
+      <PackageReference Include="AwesomeAssertions" />
       <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
       <PackageReference Include="Testcontainers.PostgreSql" />
       <PackageReference Include="Testcontainers.RabbitMq" />

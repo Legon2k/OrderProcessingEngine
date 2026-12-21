@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using OrderProcessingEngine.Application.Orders.Queries.GetOrders;
 using Xunit;
 

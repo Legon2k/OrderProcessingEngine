@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using OrderProcessingEngine.Domain.Common.ValueObjects;
 using OrderProcessingEngine.Domain.Exceptions;
 using Xunit;

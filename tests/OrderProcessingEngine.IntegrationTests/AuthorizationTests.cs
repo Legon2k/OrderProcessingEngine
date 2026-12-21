@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using OrderProcessingEngine.Api.Endpoints.Orders;
 using OrderProcessingEngine.Application.Orders.Queries.GetOrderById;
 using OrderProcessingEngine.Application.Orders.Queries.GetOrders;

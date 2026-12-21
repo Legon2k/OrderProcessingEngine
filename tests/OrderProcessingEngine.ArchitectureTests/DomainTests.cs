@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using NetArchTest.Rules;
 using OrderProcessingEngine.Domain.Common;
 using Xunit;
