@@ -1,7 +1,7 @@
 # OrderProcessingEngine
 
-[![CI Pipeline](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/ci.yml)
-[![CD Pipeline (GHCR)](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/cd.yml/badge.svg)](https://github.com/YOUR_GITHUB_USERNAME/OrderProcessingEngine/actions/workflows/cd.yml)
+[![CI Pipeline](https://github.com/legon2k/OrderProcessingEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/legon2k/OrderProcessingEngine/actions/workflows/ci.yml)
+[![CD Pipeline (GHCR)](https://github.com/legon2k/OrderProcessingEngine/actions/workflows/cd.yml/badge.svg)](https://github.com/legon2k/OrderProcessingEngine/actions/workflows/cd.yml)
 
 Production-ready, cloud-native, event-driven distributed order processing engine built with Clean Architecture, Domain-Driven Design (DDD), CQRS (EF Core Write + Dapper Read), OIDC/JWT Security (Keycloak + RBAC), Transactional Outbox/Inbox, HybridCache, OpenTelemetry, Helm/Kubernetes, and .NET 10.
 
@@ -43,27 +43,30 @@ graph TD
   * Auto-imported Keycloak realm (`deploy/keycloak/realm-export.json`) with pre-seeded `Customer` / `Admin` roles, custom protocol mappers (flat `roles` claim & `order-processing-api` audience), and dev users (`alice`, `bob`, `admin`).
   * `Microsoft.AspNetCore.Authentication.JwtBearer` with `MapInboundClaims = false`, strict issuer/audience/signature validation, and RFC 7807 `ProblemDetails` on `401 Unauthorized` and `403 Forbidden`.
   * Clean `ICurrentUser` abstraction (`HttpContextCurrentUser`) enforcing **Resource-Based Ownership** across all order commands & queries: `Customer` can only create, read, pay, and cancel their own orders (automatic `o.customer_id = @CustomerId` isolation in Dapper Read-Side), while `Admin` has full access.
-  * Scalar UI Bearer authentication (`BearerSecuritySchemeTransformer` for `.NET 10` `Microsoft.OpenApi` v2) and a 25-scenario `OrderProcessingEngine.Api.http` collection.
+  * Scalar UI Bearer authentication (`BearerSecuritySchemeTransformer`) + clean `string (uuid)` schema mapping for Strongly-Typed IDs (`StronglyTypedIdSchemaTransformer` for `.NET 10` `Microsoft.OpenApi` v2) and a 25-scenario `OrderProcessingEngine.Api.http` collection.
+* **Strangler Fig Migration Pattern (`v1` MVC ➔ `v2` Minimal APIs):**
+  * Coexistence of legacy ASP.NET Core MVC (`OrdersController` with DataAnnotations, `[ServiceFilter(typeof(TrackPerformanceFilter))]`, `CreatedAtAction`, and RFC 8594 `Deprecation: true` / `Link` successor headers) and modern Minimal APIs (REPR pattern, one endpoint per file).
+  * Both `v1` and `v2` share the exact same JWT/RBAC security policies, Rate Limiter, `MediatR` CQRS pipeline, `ICurrentUser` ownership checks, and `HybridCache`.
 * **Rich Domain Model (DDD):**
   * `Order` aggregate root with private setters, backing fields, and strict business invariants (`Create`, `AddItem`, `RemoveItem`, `MarkAsPaid`, `Cancel`).
-  * Strongly-typed IDs (`OrderId`, `CustomerId`, `OrderItemId`, `ProductId`) via `readonly record struct` with native `IParsable<T>` route binding.
+  * Strongly-typed IDs (`OrderId`, `CustomerId`, `OrderItemId`, `ProductId`) via `readonly record struct` with native `IParsable<T>` route binding and `StronglyTypedIdJsonConverter`.
   * Immutable Value Objects (`Money`, `Currency`, `Address`) with built-in validation and banking rounding.
   * Pure Domain Events (`OrderCreatedDomainEvent`, `OrderItemAddedDomainEvent`, `OrderPaidDomainEvent`, `OrderCancelledDomainEvent`).
 * **CQRS & Application Pipeline (MediatR):**
   * Explicit command/query separation (`ICommand<T>`, `IQuery<T>`) returning type-safe `Result<T>` / `Error` (zero exceptions for business flow control).
   * **Write-Side (EF Core 10):** Fluent API mappings (`IEntityTypeConfiguration<T>`), `.ValueGeneratedNever()` client-generated keys, `.ComplexProperty(...)` Value Objects, Shadow Property auditing (`created_at_utc`, `updated_at_utc`), and Optimistic Concurrency Control (OCC) via PostgreSQL `xmin` (`.IsRowVersion()`).
   * **Read-Side (Dapper + Npgsql):** `GetOrdersQuery` implements Keyset (Cursor) Pagination over shared `NpgsqlDataSource` (`ISqlConnectionFactory`) using PostgreSQL tuple comparison `(created_at_utc, id) < (@CursorCreatedAtUtc, @CursorId)`, `CTE + LEFT JOIN LATERAL` aggregation, composite B-Tree indexes (including `(customer_id, created_at_utc DESC, id DESC)`), and URL-safe `Base64Url` cursors.
-  * Open Pipeline Behaviors: `LoggingBehavior` (execution timing & slow-request warnings >500ms) and `ValidationBehavior` (automatic FluentValidation returning `Result.Failure`).
-* **API Edge Protection (Idempotency & Rate Limiting):**
+  * **Single-Source-of-Truth Pipeline Behaviors:** `LoggingBehavior` (execution timing & slow-request warnings >500ms) and `ValidationBehavior` (centralized FluentValidation returning structured field-level `ValidationErrors` mapped to RFC 7807 `ValidationProblemDetails`).
+* **API Edge Protection (Idempotency, Rate Limiting & Proxy Hardening):**
   * **Idempotency-Key Filter:** `IdempotentEndpointFilter` backed by `RedisIdempotencyStore` uses user-scoped keys (`{sub}:{METHOD}:{path}:{key}`), atomic Redis `SET NX EX` (`InFlight` -> `409 Conflict`, `Completed` -> cached `201 Created` replay with `X-Idempotent-Replayed: true`), and **canonical SHA-256 request payload fingerprinting** (`422 Unprocessable Entity` on payload mismatch), sharing a single `IConnectionMultiplexer` pool with `HybridCache`.
-  * **Rate Limiting:** Partitioned per-IP `TokenBucketRateLimiter` (`Microsoft.AspNetCore.RateLimiting`) returning RFC 7807 `429 Too Many Requests` with `Retry-After` headers via `IProblemDetailsService`.
+  * **Rate Limiting & Reverse Proxy Support:** Partitioned per-IP `TokenBucketRateLimiter` (`Microsoft.AspNetCore.RateLimiting`) returning RFC 7807 `429 Too Many Requests` with `Retry-After` headers via `IProblemDetailsService`. Configured with `UseForwardedHeaders` (`KnownIPNetworks` restricted to trusted RFC 1918 cluster/Docker CIDRs, `ForwardLimit = 1`) so Kubernetes Ingress traffic partitions accurately by real client IP while blocking spoofed `X-Forwarded-For` headers from untrusted sources.
 * **Transactional Outbox, Dead-Letter & Idempotent Inbox (MassTransit + RabbitMQ):**
   * **Outbox Persistence:** `ConvertDomainEventsToOutboxMessagesInterceptor` atomically saves domain events into `outbox_messages` (`jsonb`) within the aggregate transaction, eliminating Dual-Write.
   * **Adaptive Outbox Worker:** `OutboxProcessorBackgroundService` polls batches of 100 using `FOR UPDATE SKIP LOCKED` over a PostgreSQL partial index (`WHERE processed_on_utc IS NULL AND is_dead_lettered = false`), bulk-preloads orders (zero N+1), runs a zero-sleep adaptive drain-loop under load, and applies **Exponential Backoff with cryptographic jitter** (`5s -> 10s -> 20s -> 40s`) plus **Dead-Lettering** after 5 failed attempts or on non-retryable poison pills.
   * **Idempotent Consumer (Inbox):** `OrderCreatedIntegrationEventConsumer` guarantees exactly-once business logic over at-least-once broker delivery by atomically recording `EventId` in `inbox_messages` and gracefully handling concurrent TOCTOU races (`PostgreSQL 23505 UniqueViolation`).
   * **Table Retention Purge:** `MessageRetentionBackgroundService` periodically deletes expired processed `outbox_messages` and `inbox_messages` in bounded batches (`LIMIT 5000`) while strictly preserving dead-lettered records.
 * **Two-Tier Caching (HybridCache + Redis 7):**
-  * L1 In-Memory + L2 Distributed Redis caching with built-in Cache Stampede protection on `GetOrderByIdQueryHandler`.
+  * L1 In-Memory (`10s` TTL to bound multi-replica staleness in Kubernetes) + L2 Distributed Redis (`10m` TTL) caching with built-in Cache Stampede protection on `GetOrderByIdQueryHandler`.
   * Centralized `OrderCacheKeys` with tag-based group invalidation (`RemoveByTagAsync`) triggered on `AddItem`, `Pay`, and `Cancel`.
 * **Observability (OpenTelemetry + .NET Aspire Dashboard):**
   * Full OTLP export for Distributed Traces, Metrics, and Structured Logs (`AspNetCore`, `HttpClient`, `Runtime`, `Npgsql.OpenTelemetry`, `MassTransit`, custom `DiagnosticsConfig`).
@@ -72,30 +75,30 @@ graph TD
 * **Cloud-Native Packaging, Migrations & CI/CD:**
   * **Hardened Runtime Images:** Multi-stage **Ubuntu 24.04 Noble Chiseled** images (`Dockerfile` and `Dockerfile.migrations`) running strictly as non-root (`UID 1654`) with zero shell attack surface.
   * **Zero-Race Production DB Migrations (`efbundle`):** Standalone self-contained EF Core Migration Bundle running via `ApplicationDbContextFactory` (bypasses `Program.cs`, reads `ConnectionStrings__Database` from env, executes in `Globalization Invariant Mode` on `runtime-deps:10.0-noble-chiseled`). Runs as a one-shot container in Compose and a `pre-install,pre-upgrade` Job hook in Kubernetes.
-  * **Kubernetes & Helm Chart (`deploy/helm/order-processing-engine/`):** Production chart featuring `startupProbe` / `livenessProbe` / `readinessProbe`, zero-downtime rolling updates (`maxUnavailable: 0`), `ConfigMap` checksum rollouts, `existingSecret` support, `HorizontalPodAutoscaler` (`autoscaling/v2`, 2–10 replicas), and strict `Restricted` Pod Security (`readOnlyRootFilesystem: true` + `/tmp` `emptyDir`, `capabilities.drop: [ALL]`, `automountServiceAccountToken: false`), verified against real **k3d** clusters.
-  * **GitHub Actions CI/CD:** Parallel CI (`.github/workflows/ci.yml`) running all tests, `helm lint --strict`, `kubeconform -strict`, and `UID 1654` image checks; automated CD (`.github/workflows/cd.yml`) publishing versioned Chiseled images to **GitHub Container Registry (`ghcr.io`)** on `main` and `v*` tags.
-* **Comprehensive Testing Strategy (60 Automated Tests):**
-  * **Unit Tests:** Domain invariants, `Money` arithmetic, `OrderId` parsing, `OrderCursor`, validators, and MediatR `ValidationBehavior`.
+  * **Kubernetes & Helm Chart (`deploy/helm/order-processing-engine/`):** Production chart featuring `startupProbe` / `livenessProbe` / `readinessProbe`, zero-downtime rolling updates (`maxUnavailable: 0`), `ConfigMap` checksum rollouts, `existingSecret` support, `HorizontalPodAutoscaler` (`autoscaling/v2`, 2–10 replicas), `PodDisruptionBudget` (`minAvailable: 1`), and strict `Restricted` Pod Security (`readOnlyRootFilesystem: true` + `/tmp` `emptyDir`, `capabilities.drop: [ALL]`, `automountServiceAccountToken: false`), verified against real **k3d** clusters.
+  * **GitHub Actions CI/CD:** Parallel CI (`.github/workflows/ci.yml`) running all tests, `helm lint --strict`, `kubeconform -strict`, and `UID 1654` image checks; automated CD (`.github/workflows/cd.yml`) publishing versioned Chiseled images and the packaged **OCI Helm Chart** (`oci://ghcr.io/legon2k/charts`) to **GitHub Container Registry (`ghcr.io`)** on `main` and `v*` tags.
+* **Comprehensive Testing Strategy (63 Automated Tests):**
+  * **Unit Tests:** Domain invariants, `Money` arithmetic, `OrderId` parsing, `OrderCursor`, validators, and MediatR `ValidationBehavior` field-level error grouping.
   * **Architecture Tests:** `NetArchTest` enforcing strict Domain and Application layer isolation from infrastructure drivers (`Npgsql`, `StackExchange.Redis`, `MassTransit`, `EF Core`).
-  * **Integration Tests:** Self-contained `Testcontainers` suite (`PostgreSQL`, `RabbitMQ`, `Redis`) + local JWT signing (`TestJwtTokenGenerator` exercising the real `JwtBearerHandler`) covering end-to-end order lifecycle, mutations, RBAC/Ownership (`401`/`403`/Owner/Admin), Keyset Pagination, Idempotency (`400`/`409`/`422`/replay), Rate Limiting (`429`), Outbox backoff/poison pills, concurrent Inbox duplicates, Retention purge, and health probes.
+  * **Integration Tests:** Self-contained `Testcontainers` suite (`PostgreSQL`, `RabbitMQ`, `Redis`) + local JWT signing (`TestJwtTokenGenerator` exercising the real `JwtBearerHandler`) covering end-to-end order lifecycle, `v1` MVC coexistence & deprecation headers, mutations, RBAC/Ownership (`401`/`403`/Owner/Admin), Keyset Pagination, Idempotency (`400`/`409`/`422`/replay), Rate Limiting (`429` behind trusted K8s Ingress & spoofed `X-Forwarded-For` rejection), Outbox backoff/poison pills, concurrent Inbox duplicates, Retention purge, OpenAPI schema contract, and health probes.
 
 ---
 
 ## Tech Stack
 
 * **Platform:** .NET 10 (C# latest)
-* **Architecture:** Clean Architecture, DDD, CQRS, REPR, Outbox/Inbox
+* **Architecture:** Clean Architecture, DDD, CQRS, REPR & Strangler Fig (`v1` MVC ➔ `v2` Minimal APIs), Outbox/Inbox
 * **Security & Identity:** Keycloak 26 (OIDC), JWT Bearer Authentication, RBAC & Resource-Based Ownership
 * **Messaging:** MediatR, MassTransit, RabbitMQ 3
 * **Persistence & Caching:** Entity Framework Core (Npgsql, `efbundle`), Dapper, PostgreSQL 17, HybridCache, Redis 7
 * **Observability:** OpenTelemetry SDK (OTLP), .NET Aspire Dashboard
-* **API & Edge Protection:** Minimal APIs, FluentValidation, RateLimiting, OpenAPI, Scalar UI
-* **Cloud-Native & CI/CD:** Docker (Ubuntu Chiseled, non-root `UID 1654`), Kubernetes, Helm 3, `k3d`, `kubeconform`, GitHub Actions, GHCR, Grafana k6, Cross-Platform GNU Make
-* **Testing:** xUnit, FluentAssertions, NetArchTest, Testcontainers (PostgreSql, RabbitMq, Redis)
+* **API & Edge Protection:** Minimal APIs, ASP.NET Core MVC (`v1` legacy), FluentValidation, DataAnnotations, RateLimiting, ForwardedHeaders, OpenAPI, Scalar UI
+* **Cloud-Native & CI/CD:** Docker (Ubuntu Chiseled, non-root `UID 1654`), Kubernetes, Helm 3 (OCI), `k3d`, `kubeconform`, GitHub Actions, GHCR, Grafana k6, Cross-Platform GNU Make
+* **Testing:** xUnit, AwesomeAssertions (Apache 2.0), NetArchTest, Testcontainers (PostgreSql, RabbitMq, Redis)
 
 ---
 
-## Available Endpoints (v2)
+## Available Endpoints
 
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :---: | :--- |
@@ -105,6 +108,8 @@ graph TD
 | `POST` | `/api/v2/orders/{id}/items` | `Customer`, `Admin` | Adds an item to a `PendingPayment` order & invalidates cache by tag |
 | `POST` | `/api/v2/orders/{id}/pay` | `Customer`, `Admin` | Marks an order as `Paid` & invalidates cache by tag |
 | `POST` | `/api/v2/orders/{id}/cancel` | `Customer`, `Admin` | Cancels an order with a reason, publishes event & invalidates cache |
+| `POST` | `/api/v1/mvc-orders` | `Customer`, `Admin` | *[Deprecated v1 MVC]* Creates an order via DataAnnotations & MediatR (`Deprecation: true`) |
+| `GET` | `/api/v1/mvc-orders/{id}` | `Customer`, `Admin` | *[Deprecated v1 MVC]* Retrieves order via `GetOrderByIdQuery` & `HybridCache` (`Deprecation: true`) |
 | `GET` | `/health/live` | `Public` | Kubernetes Liveness probe (host process health only) |
 | `GET` | `/health/ready` | `Public` | Kubernetes Readiness probe (`postgresql`, `redis`, `masstransit-bus`) |
 | `GET` | `/scalar/v1` | `Public` | Interactive Scalar API Reference (with Bearer token support) |
@@ -169,7 +174,7 @@ make migrations-run
 ```
 
 ### 6. Run Tests
-Runs all 60 Unit, Architecture, and Testcontainers Integration tests (ephemeral containers provisioned automatically; JWT validation runs against local signing keys):
+Runs all 63 Unit, Architecture, and Testcontainers Integration tests (ephemeral containers provisioned automatically; JWT validation runs against local signing keys):
 ```bash
 make test       # Full suite (Unit + Architecture + Testcontainers Integration)
 make test-unit  # Fast Unit & Architecture tests only (no Docker required)
@@ -198,7 +203,19 @@ make api-down
 make helm-lint
 ```
 
-### 2. Deploy to a Local `k3d` Cluster
+### 2. Deploy Using Published GHCR Artifacts
+Container images and the OCI Helm chart are automatically published to GitHub Container Registry on `main` pushes and `v*` release tags:
+
+```bash
+helm upgrade --install order-engine \
+  oci://ghcr.io/legon2k/charts/order-processing-engine \
+  --version 1.0.0 \
+  --namespace order-processing \
+  --create-namespace \
+  --set secrets.existingSecret=order-engine-secrets
+```
+
+### 3. Deploy Locally to a `k3d` Cluster
 With dev infrastructure running (`make infra-up`), create a `k3d` cluster attached to the Compose network, import both Chiseled images, and deploy via Helm:
 
 ```bash
@@ -225,8 +242,6 @@ helm upgrade --install order-engine deploy/helm/order-processing-engine \
 # 4. Forward K8s Service to localhost:8090
 kubectl port-forward svc/order-engine-order-processing-engine 8090:80 -n order-processing
 ```
-
-*(Production images are automatically published by `.github/workflows/cd.yml` to `ghcr.io/YOUR_GITHUB_USERNAME/order-processing-api` and `ghcr.io/YOUR_GITHUB_USERNAME/order-processing-migrations` on `main` pushes and `v*` release tags).*
 
 ---
 
