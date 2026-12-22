@@ -1,5 +1,6 @@
 using System.Reflection;
 using FluentValidation;
+using FluentValidation.Results;
 using MediatR;
 using OrderProcessingEngine.Application.Common.Results;
 
@@ -43,10 +44,16 @@ public sealed class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<
         return CreateValidationResult(failures);
     }
 
-    private static TResponse CreateValidationResult(List<FluentValidation.Results.ValidationFailure> failures)
+    private static TResponse CreateValidationResult(List<ValidationFailure> failures)
     {
+        var errorsDictionary = failures
+            .GroupBy(f => f.PropertyName)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(f => f.ErrorMessage).Distinct().ToArray());
+
         var errorMessages = string.Join("; ", failures.Select(f => $"{f.PropertyName}: {f.ErrorMessage}"));
-        var error = Error.Validation("Validation.General", errorMessages);
+        var error = Error.Validation("Validation.General", errorMessages, errorsDictionary);
 
         if (typeof(TResponse) == typeof(Result))
         {

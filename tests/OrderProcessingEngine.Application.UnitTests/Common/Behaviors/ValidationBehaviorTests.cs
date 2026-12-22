@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using FluentValidation;
-using FluentValidation.Results;
 using MediatR;
 using OrderProcessingEngine.Application.Common.Behaviors;
 using OrderProcessingEngine.Application.Common.Messaging;
@@ -11,10 +10,8 @@ namespace OrderProcessingEngine.Application.UnitTests.Common.Behaviors;
 
 public sealed class ValidationBehaviorTests
 {
-    // Тестовая фиктивная команда
     public sealed record TestCommand(string Name) : ICommand<Guid>;
 
-    // Валидатор для тестовой команды
     public sealed class TestCommandValidator : AbstractValidator<TestCommand>
     {
         public TestCommandValidator()
@@ -24,12 +21,12 @@ public sealed class ValidationBehaviorTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidationFails_ShouldReturnFailureResultWithoutCallingNext()
+    public async Task Handle_WhenValidationFails_ShouldReturnFailureResultWithFieldErrorsWithoutCallingNext()
     {
         // Arrange
         var validators = new List<IValidator<TestCommand>> { new TestCommandValidator() };
         var behavior = new ValidationBehavior<TestCommand, Result<Guid>>(validators);
-        var invalidCommand = new TestCommand(string.Empty); // Невалидное имя
+        var invalidCommand = new TestCommand(string.Empty);
 
         var nextCalled = false;
         RequestHandlerDelegate<Result<Guid>> next = () =>
@@ -42,10 +39,13 @@ public sealed class ValidationBehaviorTests
         var result = await behavior.Handle(invalidCommand, next, CancellationToken.None);
 
         // Assert
-        nextCalled.Should().BeFalse("хэндлер не должен вызываться при ошибках валидации");
+        nextCalled.Should().BeFalse("command handler must not be invoked when validation fails");
         result.IsFailure.Should().BeTrue();
         result.Error.Type.Should().Be(ErrorType.Validation);
         result.Error.Description.Should().Contain("Name: Name is required.");
+        result.Error.ValidationErrors.Should().NotBeNull();
+        result.Error.ValidationErrors.Should().ContainKey(nameof(TestCommand.Name));
+        result.Error.ValidationErrors![nameof(TestCommand.Name)].Should().Contain("Name is required.");
     }
 
     [Fact]

@@ -108,6 +108,21 @@ public sealed class OrdersController(
 
     private ObjectResult MapErrorToProblem(Error error)
     {
+        if (error.Type == ErrorType.Validation && error.ValidationErrors is { Count: > 0 })
+        {
+            var validationDetails = new ValidationProblemDetails(
+                error.ValidationErrors.ToDictionary(kvp => kvp.Key, kvp => kvp.Value))
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = error.Code,
+                Detail = error.Description
+            };
+
+            var result = new BadRequestObjectResult(validationDetails);
+            result.ContentTypes.Add("application/problem+json");
+            return result;
+        }
+
         var statusCode = error.Type switch
         {
             ErrorType.Validation => StatusCodes.Status400BadRequest,

@@ -1,5 +1,4 @@
-﻿using FluentValidation;
-using MediatR;
+﻿using MediatR;
 using OrderProcessingEngine.Api.Common.Extensions;
 using OrderProcessingEngine.Application.Orders.Commands.CreateOrder;
 using OrderProcessingEngine.Domain.Orders.Enums;
@@ -17,26 +16,6 @@ public sealed record CreateOrderRequest(
 
 public sealed record OrderItemRequestDto(Guid ProductId, int Quantity, decimal UnitPrice);
 public sealed record CreateOrderResponse(Guid OrderId, string Status);
-
-public sealed class CreateOrderRequestValidator : AbstractValidator<CreateOrderRequest>
-{
-    public CreateOrderRequestValidator()
-    {
-        RuleFor(x => x.CustomerId).NotEmpty().WithMessage("CustomerId is required.");
-        RuleFor(x => x.Street).NotEmpty().MaximumLength(200);
-        RuleFor(x => x.City).NotEmpty().MaximumLength(100);
-        RuleFor(x => x.PostalCode).NotEmpty().MaximumLength(20);
-        RuleFor(x => x.Country).NotEmpty().MaximumLength(100);
-        RuleFor(x => x.Currency).NotEmpty().Length(3).WithMessage("Currency must be 3 ISO characters.");
-        RuleFor(x => x.Items).NotEmpty().WithMessage("Order must contain at least one item.");
-        RuleForEach(x => x.Items).ChildRules(items =>
-        {
-            items.RuleFor(i => i.ProductId).NotEmpty();
-            items.RuleFor(i => i.Quantity).GreaterThan(0);
-            items.RuleFor(i => i.UnitPrice).GreaterThan(0);
-        });
-    }
-}
 
 public sealed class CreateOrderEndpoint : IEndpoint
 {
@@ -69,12 +48,13 @@ public sealed class CreateOrderEndpoint : IEndpoint
         .WithName("CreateOrderV2")
         .WithSummary("Creates a new order")
         .WithTags("Orders v2 (Minimal API)")
-        .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
         .RequireAuthorization(AuthenticationExtensions.CustomerOrAdminPolicy)
-        .ProducesProblem(StatusCodes.Status429TooManyRequests)
-        .WithRequestValidation<CreateOrderRequest>()
-        .WithIdempotency<CreateOrderRequest>() // Enables SHA-256 request payload fingerprinting
+        .WithIdempotency<CreateOrderRequest>()
+        .RequireRateLimiting(RateLimitingExtensions.OrdersPolicyName)
         .Produces<CreateOrderResponse>(StatusCodes.Status201Created)
-        .ProducesProblem(StatusCodes.Status400BadRequest);
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status429TooManyRequests);
     }
 }

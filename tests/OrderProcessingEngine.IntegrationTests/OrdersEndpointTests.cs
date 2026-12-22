@@ -157,7 +157,7 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
     [Fact]
     public async Task CreateOrderV2_WithInvalidPayload_ShouldReturn400ValidationProblemDetails()
     {
-        // Arrange
+        // Arrange: Include Idempotency-Key so the request reaches MediatR ValidationBehavior (single source of truth)
         var invalidRequest = new CreateOrderRequest(
             CustomerId: Guid.Empty,
             Street: "",
@@ -168,11 +168,18 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
             Items: []
         );
 
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v2/orders")
+        {
+            Content = JsonContent.Create(invalidRequest)
+        };
+        httpRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+
         // Act
-        var response = await _client.PostAsJsonAsync("/api/v2/orders", invalidRequest);
+        var response = await _client.SendAsync(httpRequest);
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
 
         var problemDetails = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
         problemDetails.Should().NotBeNull();
