@@ -4,3 +4,5 @@ description: Production Helm chart for OrderProcessingEngine (.NET 10 Ubuntu Chi
 type: application
 version: 0.1.0
 appVersion: "1.0.0"
+sources:
+  - https://github.com/legon2k/OrderProcessingEngine

@@ -1,76 +1,80 @@
 replicaCount: 2
 
 image:
-    repository: ghcr.io/legon2k/order-processing-api
-    pullPolicy: IfNotPresent
-    tag: "latest"
+  repository: ghcr.io/legon2k/order-processing-api
+  pullPolicy: IfNotPresent
+  tag: "latest"
 
 imagePullSecrets: []
 
 migrations:
-    enabled: true
-    image:
-        repository: ghcr.io/legon2k/order-processing-migrations
-        pullPolicy: IfNotPresent
-        tag: "latest"
-    backoffLimit: 3
-    activeDeadlineSeconds: 300
-    resources:
-        requests:
-            cpu: 100m
-            memory: 128Mi
-        limits:
-            cpu: 500m
-            memory: 256Mi
+  enabled: true
+  image:
+    repository: ghcr.io/legon2k/order-processing-migrations
+    pullPolicy: IfNotPresent
+    tag: "latest"
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
 serviceAccount:
-    create: true
-    name: ""
+  create: true
+  name: ""
 
 service:
-    type: ClusterIP
-    port: 80
-    targetPort: 8080
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
 
 resources:
-    requests:
-        cpu: 100m
-        memory: 128Mi
-    limits:
-        cpu: 500m
-        memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
 
 autoscaling:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 10
-    targetCPUUtilizationPercentage: 70
-    targetMemoryUtilizationPercentage: 80
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
 
 # Non-sensitive application configuration (rendered into ConfigMap)
 config:
-    aspNetCoreEnvironment: "Production"
-    enableSwaggerUI: "false"
-    redisConfiguration: "redis:6379"
-    rabbitMqHost: "rabbitmq"
-    rabbitMqPort: "5672"
-    authAuthority: "https://auth.example.com/realms/order-processing"
-    authMetadataAddress: ""
-    authAdditionalValidIssuer: ""
-    authAudience: "order-processing-api"
-    authRequireHttpsMetadata: "true"
-    otlpEndpoint: "http://otel-collector:4317"
-    rateLimitTokenLimit: "100"
-    rateLimitTokensPerPeriod: "50"
-    rateLimitReplenishmentPeriodSeconds: "10"
-    messageRetentionDays: "7"
-    retentionCleanupIntervalSeconds: "3600"
+  aspNetCoreEnvironment: "Production"
+  enableSwaggerUI: "false"
+  redisConfiguration: "redis:6379"
+  rabbitMqHost: "rabbitmq"
+  rabbitMqPort: "5672"
+  authAuthority: "https://auth.example.com/realms/order-processing"
+  authMetadataAddress: ""
+  authAdditionalValidIssuer: ""
+  authAudience: "order-processing-api"
+  authRequireHttpsMetadata: "true"
+  otlpEndpoint: "http://otel-collector:4317"
+  rateLimitTokenLimit: "100"
+  rateLimitTokensPerPeriod: "50"
+  rateLimitReplenishmentPeriodSeconds: "10"
+  messageRetentionDays: "7"
+  retentionCleanupIntervalSeconds: "3600"
 
 # Sensitive configuration.
 # In production and k3d installs with pre-install migration hooks, pre-create a Secret
 # (e.g. via ExternalSecrets / Vault / kubectl) and set secrets.existingSecret.
 secrets:
-    existingSecret: ""
-    databaseConnectionString: "Host=postgres;Port=5432;Database=order_processing_db;Username=app;Password=CHANGE_ME"
-    rabbitMqUsername: "CHANGE_ME"
-    rabbitMqPassword: "CHANGE_ME"
+  existingSecret: ""
+  databaseConnectionString: "Host=postgres;Port=5432;Database=order_processing_db;Username=app;Password=CHANGE_ME"
+  rabbitMqUsername: "CHANGE_ME"
+  rabbitMqPassword: "CHANGE_ME"
