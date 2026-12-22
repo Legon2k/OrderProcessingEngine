@@ -181,19 +181,56 @@ public sealed class OrdersEndpointTests(IntegrationTestWebAppFactory factory)
     }
 
     [Fact]
-    public async Task GetMvcOrderById_ShouldReturn200Ok_WithExpectedPayload()
+    public async Task MvcOrdersV1_CreateAndGetById_ShouldShareCqrsAndAuth_WithDeprecationHeaders()
     {
-        // Arrange
-        var orderId = Guid.NewGuid();
+        // Arrange: Anonymous call to legacy v1 endpoint must be rejected with 401
+        using var anonymousClient = factory.CreateAnonymousClient();
+        var unauthResponse = await anonymousClient.GetAsync($"/api/v1/mvc-orders/{Guid.NewGuid()}");
+        unauthResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        // Act
-        var response = await _client.GetAsync($"/api/v1/mvc-orders/{orderId}");
+        // Arrange: Alice creates an order via legacy v1 MVC controller; Bob tries to read it
+        var aliceId = Guid.NewGuid();
+        var bobId = Guid.NewGuid();
+        using var aliceClient = factory.CreateCustomerClient(aliceId, "alice-v1");
+        using var bobClient = factory.CreateCustomerClient(bobId, "bob-v1");
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var mvcRequest = new CreateOrderMvcRequest(
+            CustomerId: aliceId,
+            Street: "Baker Street 221B",
+            City: "London",
+            PostalCode: "NW1 6XE",
+            Country: "United Kingdom",
+            Currency: "USD",
+            Items: [new(Guid.NewGuid(), Quantity: 2, UnitPrice: 62.50m)]);
 
-        var payload = await response.Content.ReadFromJsonAsync<OrderDetailsResponse>();
+        // Act 1: Alice creates order via v1
+        var createResponse = await aliceClient.PostAsJsonAsync("/api/v1/mvc-orders", mvcRequest);
+
+        // Assert 1: 201 Created with deprecation headers
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        createResponse.Headers.GetValues("Deprecation").Should().Contain("true");
+
+        var created = await createResponse.Content.ReadFromJsonAsync<CreateOrderMvcResponse>();
+        created.Should().NotBeNull();
+        created!.OrderId.Should().NotBeEmpty();
+
+        // Act 2: Alice reads her own order via v1
+        var getResponse = await aliceClient.GetAsync($"/api/v1/mvc-orders/{created.OrderId}");
+
+        // Assert 2: 200 OK with mapped v1 OrderDetailsResponse & RFC 8594 headers
+        getResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        getResponse.Headers.GetValues("Deprecation").Should().Contain("true");
+        getResponse.Headers.GetValues("Link").Should().Contain(v => v.Contains($"/api/v2/orders/{created.OrderId}"));
+
+        var payload = await getResponse.Content.ReadFromJsonAsync<OrderDetailsResponse>();
         payload.Should().NotBeNull();
-        payload!.OrderId.Should().Be(orderId);
+        payload!.OrderId.Should().Be(created.OrderId);
+        payload.CustomerId.Should().Be(aliceId);
+        payload.TotalAmount.Should().Be(125.00m);
+        payload.Status.Should().Be(OrderStatus.PendingPayment.ToString());
+
+        // Act & Assert 3: Bob gets 403 Forbidden trying to read Alice's order via v1
+        var bobResponse = await bobClient.GetAsync($"/api/v1/mvc-orders/{created.OrderId}");
+        bobResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 }

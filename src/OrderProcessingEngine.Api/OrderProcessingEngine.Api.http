@@ -323,8 +323,10 @@ Idempotency-Key: {{$uuid}}
 ### 5. PUBLIC ENDPOINTS (Legacy Controller & Kubernetes Health Probes)
 ### ============================================================================
 
-### 23. Classic Controller (v1): Get Order by ID (Legacy, Public)
-GET {{host}}/api/v1/mvc-orders/3fa85f64-5717-4562-b3fc-2c963f66afa6
+### 23. Classic Controller (v1): Get Order by ID (Legacy, Secured & Deprecated)
+# Expected: 200 OK with Deprecation: true header (or 403 Forbidden if using bobToken)
+GET {{host}}/api/v1/mvc-orders/{{orderId}}
+Authorization: Bearer {{aliceToken}}
 Accept: application/json
 
 ### 24. Kubernetes Liveness Probe (Public - Verifies host process is alive)
