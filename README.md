@@ -261,3 +261,4 @@ make helm-lint        # Run helm lint --strict and kubeconform -strict via Docke
 * **Keycloak Admin Console:** `http://localhost:8180` *(dev realm: `order-processing`, users: `alice`, `bob`, `admin`)*
 * **Aspire Telemetry Dashboard:** `http://localhost:18888`
 * **RabbitMQ Management UI:** `http://localhost:15672`
+
