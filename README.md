@@ -204,7 +204,7 @@ make helm-lint
 ```
 
 ### 2. Deploy Using Published GHCR Artifacts
-Container images and the OCI Helm chart are automatically published to GitHub Container Registry on `main` pushes and `v*` release tags:
+Container images and the OCI Helm chart are automatically published to [GitHub Container Registry (Packages)](https://github.com/Legon2k/OrderProcessingEngine/packages) on `main` pushes and `v*` release tags:
 
 ```bash
 helm upgrade --install order-engine \
